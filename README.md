@@ -6,12 +6,14 @@
   <p><em>Da un fotografo per fotografi — Sviluppo RAW GPU non distruttivo, DAM visivo, Maschere AI 100% offline e Tethering USB PTP, 100% Open Source</em></p>
 
   <p>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Mac_ARM_beta.dmg"><img src="https://img.shields.io/badge/Download-Mac%20ARM64%20%28Most%20Stable%29-10B981?style=for-the-badge&logo=apple" alt="Download Mac ARM64" /></a>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Mac_INTEL_beta.dmg"><img src="https://img.shields.io/badge/Download-Mac%20Intel%20%28Early%20Beta%29-F59E0B?style=for-the-badge&logo=apple" alt="Download Mac Intel" /></a>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Windows_11_v2.22.0_Early_Experimental.zip"><img src="https://img.shields.io/badge/Download-Windows%2011%20ZIP%20%28Experimental%29-F59E0B?style=for-the-badge&logo=windows" alt="Download Windows 11 ZIP" /></a>
+  </p>
+  <p>
     <a href="https://emilianobarbieri.github.io/BagBridge/"><img src="https://img.shields.io/badge/Website-GitHub%20Pages-0EA5E9?style=for-the-badge" alt="Website" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3B82F6?style=for-the-badge" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Version-2.22.0-10B981?style=for-the-badge" alt="Version 2.22.0" />
-    <img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-Most%20Stable-10B981?style=for-the-badge&logo=apple" alt="macOS Apple Silicon Most Stable" />
-    <img src="https://img.shields.io/badge/macOS%20Intel-Early%20Beta-F59E0B?style=for-the-badge&logo=apple" alt="macOS Intel Early Beta" />
-    <img src="https://img.shields.io/badge/Windows%2011-Early%20%2F%20Experimental-F59E0B?style=for-the-badge&logo=windows" alt="Windows 11 Early Experimental" />
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases"><img src="https://img.shields.io/badge/Releases-v2.22.0--beta-3B82F6?style=for-the-badge" alt="Releases" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6366F1?style=for-the-badge" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Workflow-Sidecar--Only-38BDF8?style=for-the-badge" alt="Sidecar-Only" />
   </p>
 </div>
@@ -30,11 +32,11 @@ Every edit, layer mask, high-resolution preview, and rendered library thumbnail 
 
 > **Important note on development maturity:** BagBridge is primarily developed and tested on **macOS Apple Silicon (`arm64`)**. The **macOS Intel** and **Windows 11** builds are currently at an earlier stage of development and have received less real-world testing.
 
-| Platform | Status | Notes |
-|---|---|---|
-| **macOS Apple Silicon (`arm64`)** | **Most Stable (Recommended)** | Primary development and daily field-testing platform. Full self-contained `.dmg` with native `BagBridgeRaw`, `BagBridgeTether` USB PTP Live View, and bundled offline AI models. |
-| **macOS Intel (`x86_64`, macOS 12+)** | **Early Beta** | Earlier stage of development with less field testing than Apple Silicon. Built for WebGL 1.0 compatibility; bug reports are very welcome. |
-| **Windows 11 (`x64`)** | **Early / Experimental** | Earliest stage of development — source-aligned with macOS, not yet broadly tested in production. Runnable from Python source; prebuilt `.exe` installer coming later. |
+| Platform | Status | Direct Download (`v2.22.0-beta`) | Notes |
+|---|---|---|---|
+| **macOS Apple Silicon (`arm64`)** | **Most Stable (Recommended)** | [**`BagBridge_Mac_ARM_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Mac_ARM_beta.dmg) *(401.5 MB)* | Primary development and daily field-testing platform. Self-contained `.dmg` with native RAW, Tether & AI engines + bundled models. |
+| **macOS Intel (`x86_64`, macOS 12+)** | **Early Beta** | [**`BagBridge_Mac_INTEL_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Mac_INTEL_beta.dmg) *(401.3 MB)* | Earlier stage of development with less field testing than Apple Silicon. Built for WebGL 1.0 compatibility; bug reports welcome. |
+| **Windows 11 (`x64`)** | **Early / Experimental** | [**`BagBridge_Windows_11_v2.22.0_Early_Experimental.zip`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Windows_11_v2.22.0_Early_Experimental.zip) *(391.7 MB)* | Earliest stage of development — portable ZIP with bundled AI models & 1-click dependency script (`README_WINDOWS.txt` inside). |
 
 ---
 
@@ -93,11 +95,11 @@ Every edit, layer mask, high-resolution preview, and rendered library thumbnail 
 
 ## Quick Start
 
-### Prebuilt Installers (Recommended)
-Download the latest release from the **[Releases](https://github.com/EmilianoBarbieri/BagBridge/releases)** page:
-- **macOS Apple Silicon (`arm64`) — Most Stable**: `Installa_BagBridge_Mac_ARM.dmg` (self-contained app bundle including native engines & AI models)
-- **macOS Intel (`x86_64`, macOS 12+) — Early Beta**: `Installa_BagBridge_Mac_Intel.dmg` *(less tested than Apple Silicon)*
-- **Windows 11 (`x64`) — Early / Experimental**: Run `windows/Avvia_BagBridge_Windows.bat` from source or build a standalone `.exe` via `windows/build_exe_windows.ps1` *(still early in development; prebuilt installer not yet published)*.
+### Prebuilt Installers (Direct Downloads · `v2.22.0-beta`)
+Download directly below or browse the **[Releases](https://github.com/EmilianoBarbieri/BagBridge/releases)** page:
+- **macOS Apple Silicon (`arm64`) — Most Stable**: [**`BagBridge_Mac_ARM_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Mac_ARM_beta.dmg) *(self-contained `.app` bundle including native engines & AI models)*
+- **macOS Intel (`x86_64`, macOS 12+) — Early Beta**: [**`BagBridge_Mac_INTEL_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Mac_INTEL_beta.dmg) *(less tested than Apple Silicon)*
+- **Windows 11 (`x64`) — Early / Experimental**: [**`BagBridge_Windows_11_v2.22.0_Early_Experimental.zip`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Windows_11_v2.22.0_Early_Experimental.zip) *(extract, run `1_Install_Dependencies.bat` once, then double-click `Avvia_BagBridge_Windows.bat`)*.
 
 ### Running from Source
 

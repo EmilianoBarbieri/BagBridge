@@ -209,7 +209,8 @@
           offline AI masking, USB PTP Live View tethering, guided perspective, and portable folder-based sessions.
         </p>
         <div class="hero-actions">
-          <a class="btn btn-primary" id="hero-releases-btn" href="https://github.com/EmilianoBarbieri/BagBridge/releases">Download for Mac ARM (Most Stable)</a>
+          <a class="btn btn-primary" id="hero-releases-btn" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Mac_ARM_beta.dmg">Download Mac ARM64 (Most Stable)</a>
+          <a class="btn" href="#download">All Platforms (Intel · Win 11)</a>
           <a class="btn" id="hero-source-btn" href="https://github.com/EmilianoBarbieri/BagBridge">View Source on GitHub</a>
         </div>
         <div class="hero-meta">Most stable on macOS Apple Silicon · Mac Intel &amp; Windows 11 in early development · Strictly Sidecar-Only</div>
@@ -296,27 +297,27 @@
             <div>
               <span class="dl-tag" style="background:rgba(16,185,129,0.16);color:#6EE7B7;">Most Stable · macOS Apple Silicon</span>
               <h3>Mac ARM64 (Recommended)</h3>
-              <p>Primary development and daily tested platform. Self-contained <code>.dmg</code> bundle with native <code>BagBridgeRaw</code>, <code>BagBridgeTether</code>, <code>BagBridgeAI</code>, and bundled ONNX models.</p>
+              <p>Primary development and daily tested platform. Self-contained <code>.dmg</code> bundle (401 MB) with native <code>BagBridgeRaw</code>, <code>BagBridgeTether</code>, <code>BagBridgeAI</code>, and bundled ONNX models.</p>
             </div>
-            <a class="btn btn-primary dl-rel-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases">Download ARM64 DMG</a>
+            <a class="btn btn-primary" id="dl-arm-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Mac_ARM_beta.dmg">Download ARM64 DMG</a>
           </div>
 
           <div class="dl-card">
             <div>
               <span class="dl-tag" style="background:rgba(245,158,11,0.16);color:#FCD34D;">Early Beta · macOS Intel x86_64</span>
               <h3>Mac Intel</h3>
-              <p>Earlier in development and less extensively tested than Apple Silicon. Built for macOS 12+ and WebGL 1.0 workstations (including classic Mac Pro GPUs) with zero pip dependencies.</p>
+              <p>Earlier in development and less extensively tested than Apple Silicon. Self-contained <code>x86_64</code> <code>.dmg</code> (401 MB) for macOS 12+ and WebGL 1.0 workstations.</p>
             </div>
-            <a class="btn dl-rel-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases">Download Intel Early Beta DMG</a>
+            <a class="btn" id="dl-intel-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Mac_INTEL_beta.dmg">Download Intel Early Beta DMG</a>
           </div>
 
           <div class="dl-card">
             <div>
               <span class="dl-tag" style="background:rgba(245,158,11,0.16);color:#FCD34D;">Early / Experimental · Windows 11</span>
               <h3>Windows 11</h3>
-              <p>Still in early development and not yet broadly tested (DirectML GPU AI + LibRaw full AHD). Source code is synced and runnable via Python; standalone installer coming later.</p>
+              <p>Still in early development and not yet broadly tested. Portable ZIP (392 MB) with bundled ONNX AI models, <code>README_WINDOWS.txt</code>, and 1-click setup script.</p>
             </div>
-            <a class="btn" href="https://github.com/EmilianoBarbieri/BagBridge#running-from-source">Early Dev · Run from Source</a>
+            <a class="btn" id="dl-win-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.0-beta/BagBridge_Windows_11_v2.22.0_Early_Experimental.zip">Download Windows 11 ZIP</a>
           </div>
         </div>
       </section>
@@ -354,11 +355,9 @@
         const setHref = (id, url) => { const el = document.getElementById(id); if (el) el.href = url; };
         setHref("nav-repo-link", repoUrl);
         setHref("hero-source-btn", repoUrl);
-        setHref("hero-releases-btn", relUrl);
         setHref("footer-repo", repoUrl);
         setHref("lic-link", `${repoUrl}/blob/main/OPEN_SOURCE_LICENSES.md`);
         setHref("contrib-link", `${repoUrl}/blob/main/CONTRIBUTING.md`);
-        document.querySelectorAll(".dl-rel-link").forEach((a) => { a.href = relUrl; });
       }
     })();
   </script>
