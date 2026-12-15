@@ -1,0 +1,2109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BagBridge — Studio RAW Developer, Tether &amp; XMP Browser</title>
+  <link rel="icon" type="image/png" sizes="512x512" href="/icon.png">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="shortcut icon" href="/favicon.ico">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-dark">
+  <div class="bridge-shell">
+
+    <!-- ==================== TOP TOOLBAR ==================== -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" style="padding:0;background:transparent;box-shadow:none;overflow:hidden;">
+          <img src="/icon.png" alt="BagBridge" style="width:100%;height:100%;object-fit:contain;display:block;">
+        </div>
+        <div>
+          <div class="brand-name">BagBridge</div>
+          <div class="brand-sub">STUDIO DAM · RAW</div>
+        </div>
+      </div>
+
+      <!-- WORKSPACE SWITCHER WORKSPACE SWITCHER -->
+      <nav class="ws-switcher" id="ws-switcher" aria-label="Workspaces">
+        <button class="ws-tab active" data-ws="library" title="Library &amp; XMP Catalog (G)">Library</button>
+        <button class="ws-tab" data-ws="develop" title="GPU RAW Develop Studio (D)">Develop</button>
+        <button class="ws-tab" data-ws="tether" title="Tether &amp; Reference Overlay (T)">Tether</button>
+      </nav>
+
+      <div class="nav-controls">
+        <button class="tbtn" id="btn-back" title="Back">←</button>
+        <button class="tbtn" id="btn-fwd" title="Forward">→</button>
+        <button class="tbtn" id="btn-up" title="Parent Folder (Backspace)">↑</button>
+        <button class="tbtn" id="btn-refresh" title="Refresh Folder">↻</button>
+        <button class="tbtn resume-btn" id="btn-resume-session" title="Resume last folder from previous session" style="display:none;">↺ Resume</button>
+      </div>
+
+      <div class="path-bar-wrap" id="path-bar-wrap">
+        <div class="breadcrumbs" id="breadcrumbs"></div>
+        <input type="text" class="path-input" id="path-input" placeholder="Paste a local or network path (e.g. \\NAS\Archive or /Volumes/...) and press Enter" style="display:none;">
+        <button class="path-edit-btn" id="btn-edit-path" title="Type or paste a local or network path (SMB / UNC)">✎</button>
+        <button class="path-edit-btn" id="btn-star-fav" title="Add this folder to Favorites">☆</button>
+      </div>
+
+      <div class="search-wrap">
+        <input type="search" id="search-input" class="search-input" placeholder="Search name, tag, camera, lens, focal, date...">
+      </div>
+
+      <div class="top-right">
+        <select id="sort-select" class="sel-sm" title="Sort by">
+          <option value="name">Name</option>
+          <option value="mtime">Date</option>
+          <option value="rating">Rating ★</option>
+          <option value="label">Label</option>
+          <option value="size">Size</option>
+          <option value="kind">Type</option>
+        </select>
+        <button class="tbtn" id="btn-sort-dir" title="Reverse sort order">↓</button>
+
+        <div class="view-group">
+          <button class="tbtn active" data-vmode="grid" title="Grid View">⊞</button>
+          <button class="tbtn" data-vmode="filmstrip" title="Filmstrip View">⊟</button>
+          <button class="tbtn" data-vmode="list" title="List View">☰</button>
+        </div>
+
+        <div class="lib-zoom-wrap" title="Thumbnail size (with ticks)">
+          <input type="range" id="zoom-slider" class="zoom-slider dev-range" min="120" max="340" step="10" value="200" list="lib-zoom-ticks">
+          <datalist id="lib-zoom-ticks"><option value="120"><option value="160"><option value="200"><option value="260"><option value="340"></datalist>
+          <span class="lib-zoom-pct" id="lib-zoom-pct">100%</span>
+        </div>
+        <div class="lang-switcher" id="lang-switcher" title="Interface Language: English / Italiano">
+          <button class="lang-btn active" data-lang="en" title="English (Default)">EN</button>
+          <button class="lang-btn" data-lang="it" title="Italiano">IT</button>
+        </div>
+        <div class="theme-switcher" id="theme-switcher" title="Interface Theme: Dark · Cool Gray · Light">
+          <button class="theme-btn active" data-theme="dark" title="Full Black Dark Theme (Darkroom)">☾</button>
+          <button class="theme-btn" data-theme="cool-gray" title="Cool Gray Neutral Theme (Studio)">◐</button>
+          <button class="theme-btn" data-theme="light" title="Light Theme">☀</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ==================== 3-COLUMN WORKSPACE ==================== -->
+    <div class="workspace" id="workspace">
+
+      <!-- LEFT SIDEBAR: NAVIGAZIONE CARTELLE STILE FINDER / FILE EXPLORER + FILTRI -->
+      <aside class="left-panel" id="left-panel">
+        <div class="left-tabs">
+          <button class="left-tab active" data-ltab="folders">Folders</button>
+          <button class="left-tab" data-ltab="filters">Filters <span class="tab-badge" id="filters-badge" style="display:none;">0</span></button>
+        </div>
+
+        <!-- TAB 1: RIQUADRO NAVIGAZIONE CARTELLE DI SISTEMA (ESPANDIBILI VERSO IL BASSO) -->
+        <div class="left-tab-pane active" id="ltab-folders">
+          <div class="nav-toolbar">
+            <button class="mini-btn" id="btn-pick-folder" title="Open folder from system picker">Browse…</button>
+            <button class="mini-btn" id="btn-add-net" title="Connect network path (\\SERVER\Share or /Volumes/...)">+ Network</button>
+            <button class="mini-btn" id="btn-new-folder" title="Create new subfolder here">+ Folder</button>
+          </div>
+
+          <div class="nav-scroll">
+            <!-- Sezione Accesso Rapido (Windows) / Preferiti (macOS) -->
+            <div class="nav-section" id="sec-quick">
+              <button class="nav-sec-head" data-sec="quick">
+                <span class="sec-chev">▾</span>
+                <span id="nav-quick-title">Quick Access</span>
+              </button>
+              <div class="nav-sec-body" id="quick-tree"></div>
+            </div>
+
+            <!-- Sezione Questo PC (Windows) / Questo Mac (macOS) -->
+            <div class="nav-section" id="sec-drives">
+              <div class="nav-sec-head-row">
+                <button class="nav-sec-head" data-sec="drives">
+                  <span class="sec-chev">▾</span>
+                  <span id="nav-drives-title">This Mac</span>
+                </button>
+                <button class="nav-sec-action" id="btn-refresh-drives" title="Refresh connected volumes">↻</button>
+              </div>
+              <div class="nav-sec-body" id="folder-tree"></div>
+            </div>
+
+            <!-- Sezione Rete (percorsi UNC / SMB salvati) -->
+            <div class="nav-section" id="sec-network">
+              <button class="nav-sec-head" data-sec="network">
+                <span class="sec-chev">▾</span>
+                <span id="nav-net-title">Network</span>
+              </button>
+              <div class="nav-sec-body" id="network-tree"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: FILTRI RAPIDI (STELLE, COLORI, TIPO, TAG) -->
+        <div class="left-tab-pane" id="ltab-filters">
+          <div class="nav-toolbar">
+            <span class="filter-pane-hint">Filter current folder</span>
+            <button class="mini-btn" id="btn-clear-filters" style="display:none;">Clear filters</button>
+          </div>
+          <div class="nav-scroll">
+            <div class="filters-body" id="filters-body"></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- SPLITTER RIDIMENSIONABILE -->
+      <div class="left-resizer" id="left-resizer" title="Drag to resize folders panel"></div>
+
+      <!-- CENTER CONTENT STAGE -->
+      <main class="stage-panel" id="stage-panel">
+        <!-- Filmstrip Preview Stage (visibile solo in modalità filmstrip) -->
+        <div class="filmstrip-stage" id="filmstrip-stage" style="display:none;">
+          <div class="filmstrip-media" id="filmstrip-media"></div>
+          <div class="filmstrip-bar">
+            <span id="filmstrip-caption">Select an item</span>
+            <button class="btn-xs" id="btn-filmstrip-full">Full Screen (Space)</button>
+          </div>
+        </div>
+
+        <!-- Toolbar selezione & stato cartella corrente -->
+        <div class="stage-subbar">
+          <div class="subbar-left">
+            <span id="folder-stats">0 items</span>
+            <span class="sep-dot">·</span>
+            <button class="link-btn" id="btn-label-cur-folder" title="Set label or rating on current folder">Label Folder</button>
+            <span class="sep-dot">·</span>
+            <button class="link-btn" id="btn-reveal-cur-tree" title="Expand and reveal current folder in sidebar">Reveal in Sidebar</button>
+            <span class="sep-dot">·</span>
+            <button class="link-btn" id="btn-batch-rename" title="Batch rename multiple files with token rules (Ctrl+Shift+R)">Batch Rename…</button>
+            <button class="undo-rename-btn" id="btn-undo-rename" style="display:none;" title="Undo filenames from last batch rename">↶ Undo Rename</button>
+            <button class="active-filter-chip" id="active-filter-chip" style="display:none;" title="Click to clear active filters"></button>
+          </div>
+          <div class="subbar-right">
+            <button class="ext-sync-btn" id="btn-explorer-ext" style="display:none;" title="Install or remove BagBridge Label context menu in Windows Explorer"></button>
+            <label class="tiny-check"><input type="checkbox" id="chk-os-sync" checked> Sync Finder / Explorer</label>
+            <label class="tiny-check"><input type="checkbox" id="chk-hidden"> Show hidden / .xmp</label>
+            <button class="link-btn" id="btn-clear-cache" title="Clear local thumbnail cache">Clear Cache</button>
+          </div>
+        </div>
+
+        <!-- Griglia / Lista elementi -->
+        <div class="items-grid" id="items-container" tabindex="0"></div>
+      </main>
+
+      <!-- SPLITTER DESTRO RIDIMENSIONABILE -->
+      <div class="col-resizer" id="right-resizer" title="Drag to resize inspector panel"></div>
+
+      <!-- RIGHT INSPECTOR: ANTEPRIMA, ETICHETTE, STELLE, TAG, EXIF -->
+      <aside class="right-panel" id="right-panel">
+        <div class="inspector-preview" id="inspector-preview">
+          <div class="preview-placeholder">Select a file or folder</div>
+        </div>
+
+        <div class="inspector-body" id="inspector-body">
+          <div class="insp-title-row">
+            <div class="insp-name" id="insp-name">No selection</div>
+            <div class="insp-kind-pill" id="insp-kind" style="display:none;"></div>
+          </div>
+          <div class="insp-sub" id="insp-sub">Use 0–5 for stars, 6–9 for colors, Space for Quick Preview.</div>
+
+          <div class="insp-actions" id="insp-actions" style="display:none;">
+            <button class="btn-xs btn-accent" id="btn-quick-look">Preview</button>
+            <button class="btn-xs" id="btn-open-os">Open</button>
+            <button class="btn-xs" id="btn-reveal-os">Reveal</button>
+            <button class="btn-xs" id="btn-rename-item">Rename</button>
+            <button class="btn-xs btn-accent" id="btn-insp-batch-rename" style="display:none;">Batch Rename…</button>
+          </div>
+
+          <!-- VALUTAZIONE STELLE -->
+          <div class="insp-section" id="sec-catalog" style="display:none;">
+            <div class="insp-label-head">
+              <span>RATING</span>
+              <span class="storage-pill" id="storage-pill">XMP</span>
+            </div>
+            <div class="rating-editor" id="rating-editor">
+              <button class="rate-btn rate-reject" data-rate="-1" title="Reject (X)">✕</button>
+              <button class="rate-btn" data-rate="0" title="No rating (0)">0</button>
+              <button class="rate-star" data-rate="1" title="1 star (1)">★</button>
+              <button class="rate-star" data-rate="2" title="2 stars (2)">★</button>
+              <button class="rate-star" data-rate="3" title="3 stars (3)">★</button>
+              <button class="rate-star" data-rate="4" title="4 stars (4)">★</button>
+              <button class="rate-star" data-rate="5" title="5 stars (5)">★</button>
+            </div>
+
+            <div class="insp-label-head" style="margin-top:12px;">
+              <span>COLOR LABEL (FILES &amp; FOLDERS)</span>
+            </div>
+            <div class="label-swatches" id="label-swatches"></div>
+
+            <div class="insp-label-head" style="margin-top:12px;">
+              <span>KEYWORDS / TAGS</span>
+            </div>
+            <div class="tags-chips" id="tags-chips"></div>
+            <div class="tag-add-row">
+              <input type="text" id="tag-input" class="inp-xs" placeholder="Add keyword (Enter)...">
+              <button class="btn-xs" id="btn-add-tag">+</button>
+            </div>
+
+            <div class="insp-label-head" style="margin-top:12px;">
+              <span>NOTES / XMP DESCRIPTION</span>
+            </div>
+            <textarea id="notes-input" class="txta-xs" placeholder="Add notes portable across machines..."></textarea>
+          </div>
+
+          <!-- METADATI TECNICI EXIF / FILE -->
+          <div class="insp-section" id="sec-meta" style="display:none;">
+            <div class="insp-label-head"><span>METADATA &amp; FILE INFO</span></div>
+            <div class="meta-table" id="meta-table"></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+  <!-- ==================== DEVELOP WORKSPACE (STUDIO · GPU 60 FPS) ==================== -->
+  <div class="develop-workspace" id="develop-workspace" style="display:none;">
+    <!-- BROWSER LIBRERIA VERTICALE A SINISTRA (CON SELEZIONE MULTIPLA) -->
+    <aside class="dev-browser-panel" id="dev-browser-panel">
+      <div class="dev-browser-head">
+        <span>Library</span>
+        <span class="dev-sidecar-badge" id="dev-browser-sel-badge">0 photos</span>
+      </div>
+      <div class="dev-browser-sel-bar">
+        <button class="dev-mini-btn" id="dev-sel-all" title="Select all images in folder">All</button>
+        <button class="dev-mini-btn" id="dev-sel-one" title="Keep only active photo selected">Active Only</button>
+      </div>
+      <div class="dev-filmstrip" id="dev-filmstrip"></div>
+      <div class="dev-browser-hint">Cmd/Ctrl+Click: multi · Shift: range</div>
+    </aside>
+
+    <!-- SPLITTER BROWSER SINISTRO -->
+    <div class="col-resizer" id="dev-browser-resizer" title="Drag to resize image browser"></div>
+
+    <!-- SECONDA COLONNA STRUMENTI AGGANCIABILE A SINISTRA (ACCANTO ALLA LIBRERIA) -->
+    <aside class="dev-dock-left-panel" id="dev-dock-left-panel" style="display:none;">
+      <div class="dev-dock-head">
+        <span>Left Tools</span>
+        <button class="dev-mini-btn" id="dev-dock-left-clear" title="Move all panels back to right column">→ Right</button>
+      </div>
+      <div class="dev-tools-scroll" id="dev-dock-left-scroll"></div>
+    </aside>
+    <div class="col-resizer" id="dev-dock-left-resizer" style="display:none;" title="Drag to resize left tools column"></div>
+
+    <!-- VIEWPORT CENTRALE GPU + TOOLBAR + BARRA ZOOM & GUIDE -->
+    <div class="dev-stage-wrap">
+      <div class="dev-topbar">
+        <div class="dev-file-info">
+          <strong id="dev-filename">No image selected</strong>
+          <span class="dev-exif-pill" id="dev-exif-pill">Select a photo from the browser on the left</span>
+        </div>
+        <span class="dev-save-pill" id="dev-save-pill"></span>
+        <div class="dev-view-actions">
+          <button class="dev-tbtn" id="dev-btn-undo" title="Undo (Cmd/Ctrl+Z)" disabled>↶</button>
+          <button class="dev-tbtn" id="dev-btn-redo" title="Redo (Cmd/Ctrl+Shift+Z)" disabled>↷</button>
+          <button class="dev-tbtn" id="dev-btn-before" title="Toggle Original Before / After (\)">Before</button>
+          <button class="dev-tbtn" id="dev-btn-split" title="Split-screen Before / After comparison (Y)">Split</button>
+          <button class="dev-tbtn active" id="dev-btn-compare" title="Side-by-side comparison of all selected images (G for Library)">⊞ Compare</button>
+          <button class="dev-tbtn" id="dev-btn-warn" title="Highlight / Shadow Clipping Warning (O)">Clip</button>
+          <button class="dev-tbtn" id="dev-btn-focus" title="Highlight in-focus area (F)">Focus</button>
+          <button class="dev-tbtn" id="dev-btn-crop-mode" title="Interactive Crop tool with px/cm readout (C)">✂ Crop</button>
+          <span class="sep-dot">·</span>
+          <button class="dev-tbtn ai-accent" id="dev-btn-auto-ai" title="AI Auto-Balance (WB, Exposure, HDR &amp; Contrast in 1 click)">✨ Auto</button>
+          <button class="dev-tbtn" id="dev-btn-copy" title="Copy selective adjustments (Cmd/Ctrl+Shift+C)">Copy…</button>
+          <button class="dev-tbtn" id="dev-btn-apply" title="Paste copied adjustments to active or selected photos (Cmd/Ctrl+Shift+V)" disabled>Paste</button>
+          <button class="dev-tbtn" id="dev-btn-reset" title="Reset image to original removing all edits, layers and masks">↺ Reset</button>
+          <button class="dev-tbtn" id="dev-btn-right-pane" title="Show/Hide EXIF &amp; Edit History column">EXIF</button>
+          <button class="dev-tbtn accent" id="dev-btn-export" title="Export developed image (JPG / PNG / TIFF / PSD / PSB / WebP)">Export…</button>
+        </div>
+      </div>
+
+      <div class="dev-canvas-wrap" id="dev-canvas-wrap">
+        <div class="dev-empty-state" id="dev-empty-state">
+          Select a photo or RAW in <strong>Library</strong> (or the left browser) to start 60 fps GPU developing.
+        </div>
+        <div class="dev-compare-grid" id="dev-compare-grid" style="display:none;"></div>
+        <div class="dev-canvas-stage" id="dev-canvas-stage" style="display:none;">
+          <canvas id="dev-gl-canvas"></canvas>
+          <canvas id="dev-hud-canvas" class="dev-hud-canvas"></canvas>
+          <img id="dev-overlay-img" class="dev-overlay-img" alt="" style="display:none;">
+          <div class="dev-geo-grid" id="dev-geo-grid" style="display:none;"></div>
+          <div class="dev-before-pill" id="dev-before-pill" style="display:none;">ORIGINAL (BEFORE)</div>
+          <div class="dev-split-bar" id="dev-split-bar" style="display:none;">
+            <span class="dev-split-tag left">Before</span>
+            <div class="dev-split-handle">⇔</div>
+            <span class="dev-split-tag right">After</span>
+          </div>
+          <div class="dev-loading-badge" id="dev-loading-badge" style="display:none;">Decoding RAW / image…</div>
+        </div>
+      </div>
+
+      <!-- BARRA ZOOM PRO + GUIDE DI COMPOSIZIONE + SOGLIA ZONA A FUOCO -->
+      <div class="dev-zoombar">
+        <div class="zctl-left">
+          <button class="zbtn" id="dev-btn-zout" title="Zoom out (-)">−</button>
+          <div class="zslider-wrap">
+            <input type="range" class="dev-range zslider" id="dev-zoom-slider" min="0" max="100" step="0.5" value="25" list="dev-zoom-ticks" title="Continuous zoom (10% – 400%)">
+            <datalist id="dev-zoom-ticks"><option value="25"><option value="44"><option value="62"><option value="81"><option value="100"></datalist>
+            <div class="zticks-row">
+              <button class="ztick-btn" data-dzoom="fit">Fit</button>
+              <button class="ztick-btn" data-dzoom="0.25">25%</button>
+              <button class="ztick-btn" data-dzoom="0.5">50%</button>
+              <button class="ztick-btn" data-dzoom="1">100%</button>
+              <button class="ztick-btn" data-dzoom="2">200%</button>
+              <button class="ztick-btn" data-dzoom="4">400%</button>
+            </div>
+          </div>
+          <button class="zbtn" id="dev-btn-zin" title="Zoom in (+)">+</button>
+          <span class="zpct-badge" id="dev-btn-zoom" title="Click to toggle Fit / 100%">Fit</span>
+        </div>
+        <div class="zctl-right">
+          <div class="dev-focus-inline" id="dev-focus-controls" style="display:none;" title="Adjust focus mask sensitivity and color">
+            <span>Focus</span>
+            <input type="range" class="dev-range" id="dev-focus-thresh" min="10" max="90" step="1" value="48" style="width:60px;">
+            <button class="focus-col-dot active" data-fcol="green" style="background:#22C55E;" title="Green"></button>
+            <button class="focus-col-dot" data-fcol="cyan" style="background:#38BDF8;" title="Cyan"></button>
+            <button class="focus-col-dot" data-fcol="magenta" style="background:#F43F5E;" title="Magenta"></button>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:4px;">
+            <select id="dev-comp-guide" class="sel-sm" style="font-size:10.5px;padding:2px 6px;" title="Composition overlay guides">
+              <option value="none">Guides: Off</option>
+              <option value="thirds">Rule of Thirds</option>
+              <option value="golden">Golden Ratio</option>
+              <option value="spiral">Golden Spiral</option>
+              <option value="diagonals">Diagonals / Triangles</option>
+              <option value="center">Center / Grid</option>
+            </select>
+            <button class="dev-mini-btn" id="dev-comp-flip-bar" title="Rotate/Flip Golden Spiral or Triangles" style="display:none;">↻</button>
+          </div>
+          <label class="zsens-wrap" title="Scroll wheel / trackpad zoom speed &amp; smoothness">
+            <span>Sens.</span>
+            <input type="range" class="dev-range zsens-slider" id="dev-zoom-sens" min="1" max="10" step="1" value="5">
+            <span class="zsens-val" id="dev-zoom-sens-val">5</span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- SPLITTER PANNELLO STRUMENTI DESTRO -->
+    <div class="col-resizer" id="dev-left-resizer" title="Drag to resize tools panel"></div>
+
+    <!-- PANNELLO STRUMENTI COMPLETO A DESTRA -->
+    <aside class="dev-tools-panel" id="dev-tools-panel">
+      <div class="dev-cat-tabs" id="dev-cat-tabs">
+        <button class="dev-cat-tab active" data-dcat="all">All</button>
+        <button class="dev-cat-tab" data-dcat="layers">Layers</button>
+        <button class="dev-cat-tab" data-dcat="tone">Tone</button>
+        <button class="dev-cat-tab" data-dcat="color">Color</button>
+        <button class="dev-cat-tab" data-dcat="effects">Effects</button>
+        <button class="dev-cat-tab" data-dcat="crop">Optics</button>
+        <button class="dev-mini-btn" id="dev-toggle-reorder" title="Enable/Disable drag-to-reorder panels and tabs" style="flex:0 0 auto;padding:2px 6px;">⇅</button>
+        <button class="dev-mini-btn" id="dev-reset-card-order" title="Reset default tool order and column layout" style="flex:0 0 auto;padding:2px 5px;display:none;">↺</button>
+      </div>
+
+      <div class="dev-tools-scroll" id="dev-tools-scroll">
+        <!-- SCOPES LIVE COLOR SCOPES (ISTOGRAMMA · WAVEFORM · RGB PARADE · VECTORSCOPE) -->
+        <div class="dev-card" data-dsec="tone">
+          <div class="dev-card-head">
+            <span>Scopes</span>
+            <span class="dev-hist-readout" id="dev-hist-readout">RGB Live</span>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-scope-tabs" id="dev-scope-tabs">
+              <button class="dev-scope-tab active" data-scope="hist" title="RGB Histogram">Hist.</button>
+              <button class="dev-scope-tab" data-scope="waveform" title="Luma Waveform (0–100 IRE)">Waveform</button>
+              <button class="dev-scope-tab" data-scope="parade" title="RGB Parade (Separated R / G / B)">Parade</button>
+              <button class="dev-scope-tab" data-scope="vectorscope" title="Chroma Vectorscope with Skin Tone line">Vectorscope</button>
+            </div>
+            <canvas id="dev-histogram" width="276" height="156"></canvas>
+          </div>
+        </div>
+
+        <!-- LIVELLI & MASCHERE -->
+        <div class="dev-card" data-dsec="layers">
+          <div class="dev-card-head">
+            <span>Layers &amp; Masks</span>
+            <div class="dev-head-actions">
+              <button class="dev-mini-btn" id="dev-add-layer" title="New empty adjustment layer">+ Layer</button>
+              <button class="dev-mini-btn" id="dev-add-film-layer" title="Add dedicated Film Simulation layer">+ Film</button>
+              <button class="dev-mini-btn" id="dev-btn-mask-ov" title="Show/Hide red Mask Overlay (M)">M</button>
+            </div>
+          </div>
+          <div class="dev-card-body">
+            <!-- MASCHERE AI OFFLINE INTEGRATE -->
+            <div class="dev-ai-section">
+              <div class="dev-ai-head">
+                <span>AI Masks</span>
+                <span class="dev-ai-badge" id="dev-ai-status-line">Offline AI Ready</span>
+              </div>
+              <div class="dev-select-row" style="margin-bottom:2px;">
+                <label style="font-size:10px;">Subject Engine</label>
+                <select id="dev-ai-engine-sel" class="sel-sm" style="max-width:166px;font-size:10px;padding:1px 4px;">
+                  <option value="birefnet">BiRefNet FP32 (1024px · Max)</option>
+                  <option value="auto">Auto (Neural Engine + BiRefNet)</option>
+                </select>
+              </div>
+              <div class="dev-ai-mask-grid">
+                <button class="dev-ai-btn" data-aimask="subject" title="Automatically isolate main subject at 1024px">✨ Subject</button>
+                <button class="dev-ai-btn" data-aimask="background" title="Automatically isolate background at 1024px">◻ Background</button>
+                <button class="dev-ai-btn" data-aimask="sky" title="Automatically isolate sky (SkySeg neural model)">☁ Sky</button>
+                <button class="dev-ai-btn" data-aimask="person" title="Isolate people &amp; portraits">👤 Person</button>
+                <button class="dev-ai-btn" data-aimask="face" title="Isolate faces &amp; portrait skin">☺ Face</button>
+                <button class="dev-ai-btn" id="dev-ai-click-btn" title="Click a point on any object to isolate it with SAM">◎ Point</button>
+              </div>
+              <button class="dev-ai-btn dev-ai-box-btn" id="dev-ai-box-btn" title="Drag a box around an object on the photo: SAM precisely isolates only that object">⬚ AI Find Object (Drag Box)</button>
+              <div class="dev-cpick-row" style="justify-content:space-between;margin-top:3px;gap:6px;">
+                <label class="tiny-check" title="Automatically apply Trimap RGB Auto-Refine on edges when creating Subject, Background or Person masks">
+                  <input type="checkbox" id="dev-ai-autorefine" checked> <strong>Auto-Refine AI</strong>
+                </label>
+                <button class="dev-mini-btn active" id="dev-ai-autorefine-now" title="Run Trimap RGB Auto-Refine now on active mask edges (protects interior and refines hair/contours)">✦ Auto-Refine Mask</button>
+              </div>
+            </div>
+
+            <div class="dev-layers-list" id="dev-layers-list"></div>
+            <div class="dev-layers-resizer" id="dev-layers-resizer" title="Drag down to expand Layers &amp; Masks panel"><span></span></div>
+            <div class="dev-layer-controls" id="dev-layer-controls" style="display:none;">
+              <div class="dev-slider-row"><label>Opacity %</label><input type="range" class="dev-range" id="dev-layer-opacity" min="0" max="100" step="1" value="100"><span class="dev-val" id="dev-layer-opacity-v">100</span></div>
+              <div class="dev-mask-tools">
+                <button class="dev-mini-btn" data-mtool="brush" title="Mask Brush (B)">🖌 Brush</button>
+                <button class="dev-mini-btn" data-mtool="eraser" title="Mask Eraser (E)">⌫ Eraser</button>
+                <button class="dev-mini-btn" data-mtool="linear" title="Linear Gradient (drag on image)">◧ Linear</button>
+                <button class="dev-mini-btn" data-mtool="radial" title="Radial Gradient (drag on image)">◎ Radial</button>
+              </div>
+              <div class="dev-cpick-row" style="justify-content:space-between;padding:1px 0;">
+                <label class="tiny-check" title="When enabled, Brush &amp; Eraser follow RGB edges under cursor for clean, edge-aware painting">
+                  <input type="checkbox" id="dev-brush-autorefine" checked> <strong>Auto-Mask (Edges)</strong>
+                </label>
+                <span class="dev-hist-readout" id="dev-brush-ar-hint">Active</span>
+              </div>
+              <div class="dev-mask-actions">
+                <button class="dev-mini-btn" id="dev-mask-fill" title="Fill entire mask (white)">Fill</button>
+                <button class="dev-mini-btn" id="dev-mask-invert" title="Invert mask">Invert</button>
+                <button class="dev-mini-btn" id="dev-mask-clear" title="Clear mask (black)">Clear</button>
+              </div>
+              <div class="dev-slider-row"><label>Size</label><input type="range" class="dev-range" id="dev-brush-size" min="4" max="180" step="1" value="44"><span class="dev-val" id="dev-brush-size-v">44</span></div>
+              <div class="dev-slider-row"><label>Feather</label><input type="range" class="dev-range" id="dev-brush-feather" min="0" max="100" step="1" value="65"><span class="dev-val" id="dev-brush-feather-v">65</span></div>
+              <div class="dev-slider-row"><label>Flow %</label><input type="range" class="dev-range" id="dev-brush-flow" min="5" max="100" step="1" value="85"><span class="dev-val" id="dev-brush-flow-v">85</span></div>
+
+              <!-- RIFINISCI MASCHERA PRO (COLOR GUIDED FILTER RGB 3x3) -->
+              <div class="dev-refine-box">
+                <div class="dev-cpick-row" style="justify-content:space-between;">
+                  <strong style="font-size:10.5px;color:var(--text);">Refine Mask (RGB Edges)</strong>
+                  <div class="dev-head-actions">
+                    <button class="dev-mini-btn active" id="dev-mask-refine" title="Snap mask edges to actual RGB photo contours">✦ Refine</button>
+                    <button class="dev-mini-btn" id="dev-mask-refine-reset" title="Reset refine sliders">↺</button>
+                  </div>
+                </div>
+                <div class="dev-slider-row"><label>Edge Radius</label><input type="range" class="dev-range" id="dev-ref-radius" min="2" max="40" step="1" value="16"><span class="dev-val" id="dev-ref-radius-v">16</span></div>
+                <div class="dev-slider-row"><label>Sharpness</label><input type="range" class="dev-range" id="dev-ref-contrast" min="0" max="100" step="1" value="68"><span class="dev-val" id="dev-ref-contrast-v">68</span></div>
+                <div class="dev-slider-row"><label>Shift Edge</label><input type="range" class="dev-range" id="dev-ref-shift" min="-20" max="20" step="1" value="0"><span class="dev-val" id="dev-ref-shift-v">0</span></div>
+                <div class="dev-slider-row"><label>Feather Edge</label><input type="range" class="dev-range" id="dev-ref-feather" min="0" max="20" step="1" value="0"><span class="dev-val" id="dev-ref-feather-v">0</span></div>
+                <div class="dev-mask-actions" style="margin-top:2px;">
+                  <button class="dev-mini-btn" id="dev-mask-expand" title="Expand mask by 3px">+ Expand</button>
+                  <button class="dev-mini-btn" id="dev-mask-contract" title="Contract mask by 3px">− Contract</button>
+                  <button class="dev-mini-btn" id="dev-mask-feather-btn" title="Feather edges">◌ Feather</button>
+                </div>
+              </div>
+
+              <!-- LUMA RANGE LIVE GPU SUL LIVELLO ATTIVO -->
+              <div class="dev-luma-range-box">
+                <div class="dev-cpick-row" style="justify-content:space-between;">
+                  <label class="tiny-check"><input type="checkbox" id="dev-lr-enabled"> <strong>Luma Range</strong></label>
+                  <button class="dev-mini-btn" id="dev-lr-reset" title="Reset Luma Range">↺</button>
+                </div>
+                <div class="dev-slider-row"><label>Shadow Min</label><input type="range" class="dev-range" id="dev-lr-min" min="0" max="100" step="1" value="0"><span class="dev-val" id="dev-lr-min-v">0</span></div>
+                <div class="dev-slider-row"><label>Highl. Max</label><input type="range" class="dev-range" id="dev-lr-max" min="0" max="100" step="1" value="100"><span class="dev-val" id="dev-lr-max-v">100</span></div>
+                <div class="dev-slider-row"><label>Luma Feather</label><input type="range" class="dev-range" id="dev-lr-feather" min="0" max="50" step="1" value="18"><span class="dev-val" id="dev-lr-feather-v">18</span></div>
+              </div>
+            </div>
+            <div class="dev-layer-hint" id="dev-layer-status-hint">Drag layers to reorder · Press <strong>M</strong> to toggle mask overlay · Sidecar in <code>BagBridge/</code></div>
+          </div>
+        </div>
+
+        <!-- RITOCCO: POLVERE · RIPARA (HEAL) · CLONA (CLONE) -->
+        <div class="dev-card" data-dsec="layers">
+          <div class="dev-card-head">
+            <span>Retouch · Dust · Heal · Clone</span>
+            <span class="dev-hist-readout" id="dev-retouch-count">0 spots</span>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-mask-tools">
+              <button class="dev-mini-btn active" data-rtool="off">Off</button>
+              <button class="dev-mini-btn" data-rtool="dust" title="1-click dust removal (auto-samples surroundings)">✦ Dust</button>
+              <button class="dev-mini-btn" data-rtool="heal" title="Heal (blends texture + local tone · Alt+Click source)">🩹 Heal</button>
+              <button class="dev-mini-btn" data-rtool="clone" title="Clone 1:1 (Alt+Click to pick source)">⧉ Clone</button>
+            </div>
+            <div class="dev-slider-row"><label>Radius</label><input type="range" class="dev-range" id="dev-retouch-r" min="4" max="120" step="1" value="22"><span class="dev-val" id="dev-retouch-rv">22</span></div>
+            <div class="dev-slider-row"><label>Feather</label><input type="range" class="dev-range" id="dev-retouch-f" min="0" max="100" step="1" value="60"><span class="dev-val" id="dev-retouch-fv">60</span></div>
+            <div class="dev-slider-row"><label>Opacity %</label><input type="range" class="dev-range" id="dev-retouch-op" min="10" max="100" step="1" value="100"><span class="dev-val" id="dev-retouch-opv">100</span></div>
+            <div class="dev-mask-actions">
+              <button class="dev-mini-btn" id="dev-retouch-undo">↶ Remove Last</button>
+              <button class="dev-mini-btn" id="dev-retouch-clear">Clear All</button>
+            </div>
+            <div class="dev-mini-hint">Dust: 1 click · Heal/Clone: <strong>Alt+Click</strong> sets source, then click</div>
+          </div>
+        </div>
+
+        <!-- CORREZIONE LENTE CON PROFILI OTTICI (OPTICAL PROFILES) -->
+        <div class="dev-card" data-dsec="crop" data-card-id="card-lens">
+          <div class="dev-card-head">
+            <span>Lens Correction (Profile)</span>
+            <div class="dev-head-actions">
+              <label class="tiny-check" title="Enable optical lens profile correction"><input type="checkbox" id="dev-lens-enabled"> Enable</label>
+              <button class="dev-mini-btn" data-dreset="lens" title="Reset Lens Correction">↺</button>
+            </div>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-cpick-row">
+              <label class="tiny-check"><input type="checkbox" id="dev-lens-auto" checked> Auto from EXIF</label>
+              <span class="dev-sidecar-badge" id="dev-lens-match-badge" style="margin-left:auto;">No profile</span>
+            </div>
+            <div class="dev-select-row">
+              <label>Brand</label>
+              <select id="dev-lens-brand" class="sel-sm">
+                <option value="">All brands</option>
+                <option value="Nikon">Nikon (Nikkor G)</option>
+                <option value="Sony">Sony (FE / E)</option>
+                <option value="Fujifilm">Fujifilm (Fujinon XF)</option>
+                <option value="Sigma">Sigma (Art / C)</option>
+                <option value="Tamron">Tamron</option>
+                <option value="Viltrox">Viltrox</option>
+                <option value="Canon">Canon (EF)</option>
+              </select>
+            </div>
+            <div class="dev-select-row">
+              <label>Lens</label>
+              <select id="dev-lens-profile" class="sel-sm" style="max-width:175px;"></select>
+            </div>
+            <div class="dev-slider-row"><label>Distortion</label><input type="range" class="dev-range" data-dlens="distortion" min="-100" max="100" step="0.5" value="0"><span class="dev-val" data-dlensval="distortion">0</span></div>
+            <div class="dev-slider-row"><label>Lens Vignette</label><input type="range" class="dev-range" data-dlens="vignette" min="-50" max="120" step="1" value="0"><span class="dev-val" data-dlensval="vignette">0</span></div>
+            <div class="dev-slider-row"><label>Chromatic Ab.</label><input type="range" class="dev-range" data-dlens="ca" min="-50" max="50" step="0.5" value="0"><span class="dev-val" data-dlensval="ca">0</span></div>
+          </div>
+        </div>
+
+        <!-- CARATTERISTICHE BASE & PROFILO FOTOCAMERA (INTERPRETAZIONE RAW + CURVA BASE) -->
+        <div class="dev-card" data-dsec="tone" data-card-id="card-camera-profile">
+          <div class="dev-card-head">
+            <span>Base Characteristics</span>
+            <div class="dev-head-actions">
+              <span class="dev-hist-readout" id="dev-cam-match-badge" title="Color profile or film simulation detected from RAW/EXIF metadata">Auto</span>
+              <button class="dev-mini-btn" data-dreset="cameraProfile" title="Reset Base Characteristics">↺</button>
+            </div>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-cpick-row" style="justify-content:space-between;margin-bottom:2px;">
+              <label class="tiny-check" title="Automatically reads the film simulation or Picture Control stored in RAW MakerNotes">
+                <input type="checkbox" id="dev-cam-auto" checked> Auto from RAW / EXIF
+              </label>
+              <span class="dev-hist-readout" id="dev-cam-source-tag" style="opacity:0.78;">—</span>
+            </div>
+            <div class="dev-select-row">
+              <label>Profile</label>
+              <select id="dev-cam-profile" class="sel-sm">
+                <optgroup label="Automatic">
+                  <option value="auto">Automatic (Camera Detected)</option>
+                  <option value="none">Neutral / None</option>
+                </optgroup>
+                <optgroup label="Fujifilm (X-Trans Simulations)">
+                  <option value="fuji_provia">Fuji PROVIA / Standard</option>
+                  <option value="fuji_velvia">Fuji Velvia / Vivid</option>
+                  <option value="fuji_astia">Fuji ASTIA / Soft</option>
+                  <option value="fuji_classic_chrome">Fuji Classic Chrome</option>
+                  <option value="fuji_classic_neg">Fuji Classic Neg.</option>
+                  <option value="fuji_nostalgic_neg">Fuji Nostalgic Neg.</option>
+                  <option value="fuji_reala_ace">Fuji REALA ACE</option>
+                  <option value="fuji_pro_neg_hi">Fuji PRO Neg. Hi</option>
+                  <option value="fuji_pro_neg_std">Fuji PRO Neg. Std</option>
+                  <option value="fuji_eterna">Fuji ETERNA / Cinema</option>
+                  <option value="fuji_eterna_bleach">Fuji ETERNA Bleach Bypass</option>
+                  <option value="fuji_acros">Fuji ACROS (B&amp;W)</option>
+                  <option value="fuji_acros_r">Fuji ACROS + Red Filter</option>
+                </optgroup>
+                <optgroup label="Nikon (Picture Control)">
+                  <option value="nikon_standard">Nikon Standard</option>
+                  <option value="nikon_neutral">Nikon Neutral</option>
+                  <option value="nikon_flat">Nikon Flat (Max Dynamic Range)</option>
+                  <option value="nikon_portrait">Nikon Portrait</option>
+                  <option value="nikon_landscape">Nikon Landscape</option>
+                  <option value="nikon_vivid">Nikon Vivid</option>
+                  <option value="nikon_mono">Nikon Monochrome</option>
+                </optgroup>
+                <optgroup label="Sony (Creative Look)">
+                  <option value="sony_st">Sony ST (Standard)</option>
+                  <option value="sony_pt">Sony PT (Portrait)</option>
+                  <option value="sony_nt">Sony NT (Neutral)</option>
+                  <option value="sony_vv">Sony VV (Vivid)</option>
+                  <option value="sony_fl">Sony FL (Film)</option>
+                  <option value="sony_in">Sony IN (Instant)</option>
+                  <option value="sony_slog_flat">Sony S-Log Flat</option>
+                  <option value="sony_bw">Sony B&amp;W</option>
+                </optgroup>
+                <optgroup label="Canon (Picture Style)">
+                  <option value="canon_standard">Canon Standard</option>
+                  <option value="canon_portrait">Canon Portrait</option>
+                  <option value="canon_landscape">Canon Landscape</option>
+                  <option value="canon_neutral">Canon Neutral</option>
+                  <option value="canon_faithful">Canon Faithful</option>
+                  <option value="canon_fine_detail">Canon Fine Detail</option>
+                  <option value="canon_mono">Canon Monochrome</option>
+                </optgroup>
+                <optgroup label="Universal">
+                  <option value="univ_high_contrast">Universal · High Contrast</option>
+                  <option value="univ_cinema_log">Universal · Cinema Log</option>
+                </optgroup>
+              </select>
+            </div>
+            <div class="dev-select-row">
+              <label>Base Curve</label>
+              <select id="dev-film-curve" class="sel-sm">
+                <option value="sigmoid">Sigmoid (Filmic)</option>
+                <option value="standard">Film Standard</option>
+                <option value="extra_shadow">Extra Shadow (Shadow Recovery)</option>
+                <option value="high_contrast">High Contrast</option>
+                <option value="linear">Linear Response (Pure RAW)</option>
+              </select>
+            </div>
+            <div class="dev-slider-row">
+              <label>Strength %</label>
+              <input type="range" class="dev-range" id="dev-cam-strength" min="0" max="100" step="1" value="100">
+              <span class="dev-val" id="dev-cam-strength-v">100</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- BILANCIAMENTO DEL BIANCO -->
+        <div class="dev-card" data-dsec="color">
+          <div class="dev-card-head">
+            <span>White Balance</span>
+            <div class="dev-head-actions">
+              <button class="dev-mini-btn" id="dev-wb-picker" title="Click a neutral area on the photo to balance white">💧 Picker</button>
+              <button class="dev-mini-btn" data-dreset="wb" title="Reset WB">↺</button>
+            </div>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-slider-row"><label>Temperature</label><input type="range" class="dev-range wb-temp-range" data-dkey="wbTemp" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="wbTemp">0</span></div>
+            <div class="dev-slider-row"><label>Tint</label><input type="range" class="dev-range wb-tint-range" data-dkey="wbTint" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="wbTint">0</span></div>
+          </div>
+        </div>
+
+        <!-- NORMALIZZA COLORE (CAMPIONA RIFERIMENTO -> APPLICA SU FOTO) -->
+        <div class="dev-card" data-dsec="color" data-card-id="card-normalize">
+          <div class="dev-card-head">
+            <span>Normalize Color</span>
+            <button class="dev-mini-btn" id="dev-norm-reset" title="Reset color reference">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-norm-swatches">
+              <div class="dev-norm-box" title="Target reference color (sample from any photo or pick manually)">
+                <input type="color" class="dev-norm-color-inp" id="dev-norm-ref-color" value="#C8A28A">
+                <div>
+                  <div style="font-weight:700;color:var(--text);">Reference</div>
+                  <div id="dev-norm-ref-rgb" style="font-size:9px;">200, 162, 138</div>
+                </div>
+              </div>
+              <div class="dev-norm-box" title="Last color sampled from current photo">
+                <span class="dev-norm-dot" id="dev-norm-src-dot" style="background:#55555B;"></span>
+                <div>
+                  <div style="font-weight:700;color:var(--text);">Sampled</div>
+                  <div id="dev-norm-src-rgb" style="font-size:9px;">—</div>
+                </div>
+              </div>
+            </div>
+            <div class="dev-crop-actions" style="margin-top:2px;">
+              <button class="dev-mini-btn" id="dev-norm-pick-ref" style="flex:1;" title="Click a reference tone on any photo (skin, neutral gray, backdrop)">🎯 Pick Ref</button>
+              <button class="dev-mini-btn active" id="dev-norm-pick-apply" style="flex:1;" title="Click the matching spot on this photo to match color and exposure to reference">✦ Apply Point</button>
+            </div>
+            <div class="dev-cpick-row" style="justify-content:space-between;margin-top:2px;">
+              <label class="tiny-check"><input type="checkbox" id="dev-norm-do-wb" checked> Color (WB)</label>
+              <label class="tiny-check"><input type="checkbox" id="dev-norm-do-exp" checked> Exposure</label>
+            </div>
+            <div class="dev-slider-row">
+              <label>Amount %</label>
+              <input type="range" class="dev-range" id="dev-norm-strength" min="10" max="100" step="1" value="100">
+              <span class="dev-val" id="dev-norm-strength-v">100</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ESPOSIZIONE & TONO -->
+        <div class="dev-card" data-dsec="tone">
+          <div class="dev-card-head">
+            <span>Exposure</span>
+            <button class="dev-mini-btn" data-dreset="exposure" title="Reset Exposure">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-slider-row"><label>Exposure</label><input type="range" class="dev-range" data-dkey="exposure" min="-4" max="4" step="0.05" value="0"><span class="dev-val" data-dval="exposure">0.00</span></div>
+            <div class="dev-slider-row"><label>Contrast</label><input type="range" class="dev-range" data-dkey="contrast" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="contrast">0</span></div>
+            <div class="dev-slider-row"><label>Brightness</label><input type="range" class="dev-range" data-dkey="brightness" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="brightness">0</span></div>
+            <div class="dev-slider-row"><label>Saturation</label><input type="range" class="dev-range" data-dkey="saturation" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="saturation">0</span></div>
+            <div class="dev-slider-row"><label>Vibrance</label><input type="range" class="dev-range" data-dkey="vibrance" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="vibrance">0</span></div>
+          </div>
+        </div>
+
+        <!-- ALTA GAMMA DINAMICA (HDR) -->
+        <div class="dev-card" data-dsec="tone">
+          <div class="dev-card-head">
+            <span>High Dynamic Range (HDR)</span>
+            <button class="dev-mini-btn" data-dreset="hdr" title="Reset HDR">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-slider-row"><label>Highlights</label><input type="range" class="dev-range" data-dkey="hdrHighlights" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="hdrHighlights">0</span></div>
+            <div class="dev-slider-row"><label>Shadows</label><input type="range" class="dev-range" data-dkey="hdrShadows" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="hdrShadows">0</span></div>
+            <div class="dev-slider-row"><label>Whites</label><input type="range" class="dev-range" data-dkey="hdrWhites" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="hdrWhites">0</span></div>
+            <div class="dev-slider-row"><label>Blacks</label><input type="range" class="dev-range" data-dkey="hdrBlacks" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="hdrBlacks">0</span></div>
+          </div>
+        </div>
+
+        <!-- CURVE LUMA & RGB INTERATTIVE (STUDIO) -->
+        <div class="dev-card" data-dsec="tone">
+          <div class="dev-card-head">
+            <span>Curves (Luma &amp; RGB)</span>
+            <div class="dev-head-actions">
+              <button class="dev-mini-btn" data-dcurve="s" title="Soft S-curve contrast on active channel">S</button>
+              <button class="dev-mini-btn" data-dcurve="matte" title="Matte / Film curve on active channel">Matte</button>
+              <button class="dev-mini-btn" data-dreset="curve" title="Reset active curve (Shift+Click: all curves)">↺</button>
+            </div>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-curve-tabs" id="dev-curve-tabs">
+              <button class="dev-curve-tab active" data-cchan="lumaCurve" title="Luma Curve (preserves saturation)">Luma</button>
+              <button class="dev-curve-tab c-rgb" data-cchan="rgbCurve" title="Composite RGB Curve">RGB</button>
+              <button class="dev-curve-tab c-red" data-cchan="rCurve" title="Red Channel">R</button>
+              <button class="dev-curve-tab c-green" data-cchan="gCurve" title="Green Channel">G</button>
+              <button class="dev-curve-tab c-blue" data-cchan="bCurve" title="Blue Channel">B</button>
+            </div>
+            <canvas id="dev-luma-curve" width="276" height="162"></canvas>
+            <div class="dev-mini-hint">Freeform curve · Click/drag to add points · Double-click, right-click or drag out to remove</div>
+          </div>
+        </div>
+
+        <!-- BILANCIAMENTO COLORE 3 RUOTE (OMBRE / MEZZITONI / ALTE LUCI) -->
+        <div class="dev-card" data-dsec="color">
+          <div class="dev-card-head">
+            <span>Color Balance (3-Way)</span>
+            <button class="dev-mini-btn" data-dreset="colorBalance" title="Reset 3-Way Wheels">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-wheels-grid">
+              <div class="dev-wheel-box">
+                <div class="dev-wheel-title">Shadows</div>
+                <canvas class="dev-wheel-canvas" data-wheel="shadows" width="84" height="84"></canvas>
+                <input type="range" class="dev-wheel-luma" data-wheel-luma="shadows" min="-100" max="100" step="1" value="0" title="Shadows Lightness">
+              </div>
+              <div class="dev-wheel-box">
+                <div class="dev-wheel-title">Midtones</div>
+                <canvas class="dev-wheel-canvas" data-wheel="midtones" width="84" height="84"></canvas>
+                <input type="range" class="dev-wheel-luma" data-wheel-luma="midtones" min="-100" max="100" step="1" value="0" title="Midtones Lightness">
+              </div>
+              <div class="dev-wheel-box">
+                <div class="dev-wheel-title">Highlights</div>
+                <canvas class="dev-wheel-canvas" data-wheel="highlights" width="84" height="84"></canvas>
+                <input type="range" class="dev-wheel-luma" data-wheel-luma="highlights" min="-100" max="100" step="1" value="0" title="Highlights Lightness">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- COLOR EDITOR AVANZATO A RUOTA -->
+        <div class="dev-card" data-dsec="color" data-card-id="card-color-editor">
+          <div class="dev-card-head">
+            <span>Color Editor</span>
+            <button class="dev-mini-btn" data-dreset="colorEditor" title="Reset Color Editor">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-ce-wheel-wrap">
+              <canvas id="dev-ce-wheel" width="188" height="188" title="Click or drag slice to pick hue, edges to widen range, or radius for saturation"></canvas>
+            </div>
+            <div class="dev-ce-bands" id="dev-ce-bands">
+              <button class="dev-ce-dot active" data-band="red" style="--bcol:#EF4444" title="Red"></button>
+              <button class="dev-ce-dot" data-band="orange" style="--bcol:#F97316" title="Orange"></button>
+              <button class="dev-ce-dot" data-band="yellow" style="--bcol:#EAB308" title="Yellow"></button>
+              <button class="dev-ce-dot" data-band="green" style="--bcol:#22C55E" title="Green"></button>
+              <button class="dev-ce-dot" data-band="cyan" style="--bcol:#06B6D4" title="Cyan"></button>
+              <button class="dev-ce-dot" data-band="blue" style="--bcol:#3B82F6" title="Blue"></button>
+              <button class="dev-ce-dot" data-band="purple" style="--bcol:#A855F7" title="Purple"></button>
+              <button class="dev-ce-dot" data-band="magenta" style="--bcol:#EC4899" title="Magenta"></button>
+            </div>
+            <div class="dev-slider-row"><label>Hue</label><input type="range" class="dev-range" id="dev-ce-h" min="-100" max="100" step="1" value="0"><span class="dev-val" id="dev-ce-hv">0</span></div>
+            <div class="dev-slider-row"><label>Saturation</label><input type="range" class="dev-range" id="dev-ce-s" min="-100" max="100" step="1" value="0"><span class="dev-val" id="dev-ce-sv">0</span></div>
+            <div class="dev-slider-row"><label>Brightness</label><input type="range" class="dev-range" id="dev-ce-l" min="-100" max="100" step="1" value="0"><span class="dev-val" id="dev-ce-lv">0</span></div>
+
+            <div class="dev-subdivider"></div>
+            <div class="dev-cpick-row">
+              <button class="dev-mini-btn" id="dev-ce-picker" title="Click a tone on the image to sample it on the wheel">🎯 Pick Hue</button>
+              <span class="dev-cpick-swatch" id="dev-cpick-swatch" title="Sampled hue"></span>
+              <label class="tiny-check"><input type="checkbox" id="dev-cpick-view"> View Selected</label>
+            </div>
+            <div class="dev-slider-row"><label>Hue Range</label><input type="range" class="dev-range" data-dcp="hueRange" min="4" max="90" step="1" value="18"><span class="dev-val" data-dcpv="hueRange">18</span></div>
+            <div class="dev-slider-row"><label>Feather</label><input type="range" class="dev-range" data-dcp="feather" min="0" max="100" step="1" value="35"><span class="dev-val" data-dcpv="feather">35</span></div>
+            <div class="dev-slider-row"><label>Min Sat %</label><input type="range" class="dev-range" data-dcp="satMin" min="0" max="90" step="1" value="5"><span class="dev-val" data-dcpv="satMin">5</span></div>
+            <div class="dev-slider-row"><label>Max Sat %</label><input type="range" class="dev-range" data-dcp="satMax" min="10" max="100" step="1" value="100"><span class="dev-val" data-dcpv="satMax">100</span></div>
+            <div class="dev-slider-row"><label>Sel. Hue</label><input type="range" class="dev-range" data-dcp="hueShift" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dcpv="hueShift">0</span></div>
+            <div class="dev-slider-row"><label>Sel. Sat</label><input type="range" class="dev-range" data-dcp="satShift" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dcpv="satShift">0</span></div>
+            <div class="dev-slider-row"><label>Sel. Luma</label><input type="range" class="dev-range" data-dcp="lumaShift" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dcpv="lumaShift">0</span></div>
+            <button class="btn-xs btn-accent" id="dev-ce-to-layer" style="margin-top:3px; width:100%;" title="Create a new layer masked from the active color range">+ Create Masked Layer from Color</button>
+          </div>
+        </div>
+
+        <!-- TONO PELLE & RITRATTO (UNIFORMITÀ TONO · SATURAZIONE · LUMINOSITÀ · LEVIGATURA) -->
+        <div class="dev-card" data-dsec="color" data-card-id="card-skin-tone">
+          <div class="dev-card-head">
+            <span>Skin Tone (Portrait)</span>
+            <div class="dev-head-actions">
+              <label class="tiny-check" title="Enable/Disable Skin Tone uniformity"><input type="checkbox" id="dev-skin-enabled"> Enable</label>
+              <button class="dev-mini-btn" data-dreset="skinTone" title="Reset Skin Tone">↺</button>
+            </div>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-cpick-row" style="justify-content:space-between;">
+              <button class="dev-mini-btn" id="dev-skin-picker" title="Click an ideal skin patch to sample the reference tone">🎯 Pick Skin</button>
+              <span class="dev-norm-dot" id="dev-skin-swatch" style="background:#D9A78B;" title="Sampled reference skin tone"></span>
+              <label class="tiny-check" title="View selected skin range in color (rest in B&amp;W)"><input type="checkbox" id="dev-skin-view"> Skin only</label>
+            </div>
+            <div class="dev-slider-row"><label>Range</label><input type="range" class="dev-range" data-dskin="hueRange" min="6" max="60" step="1" value="24"><span class="dev-val" data-dskinv="hueRange">24</span></div>
+            <div class="dev-slider-row"><label>Feather</label><input type="range" class="dev-range" data-dskin="feather" min="0" max="100" step="1" value="42"><span class="dev-val" data-dskinv="feather">42</span></div>
+            <div class="dev-subdivider"></div>
+            <div class="dev-mini-hint" style="font-weight:700;color:var(--text);">Uniformity (even out blotches)</div>
+            <div class="dev-slider-row"><label>Hue Unif.</label><input type="range" class="dev-range" data-dskin="unifHue" min="0" max="100" step="1" value="0"><span class="dev-val" data-dskinv="unifHue">0</span></div>
+            <div class="dev-slider-row"><label>Sat Unif.</label><input type="range" class="dev-range" data-dskin="unifSat" min="0" max="100" step="1" value="0"><span class="dev-val" data-dskinv="unifSat">0</span></div>
+            <div class="dev-slider-row"><label>Luma Unif.</label><input type="range" class="dev-range" data-dskin="unifLuma" min="0" max="100" step="1" value="0"><span class="dev-val" data-dskinv="unifLuma">0</span></div>
+            <div class="dev-subdivider"></div>
+            <div class="dev-mini-hint" style="font-weight:700;color:var(--text);">Amount &amp; Smoothing</div>
+            <div class="dev-slider-row"><label>Hue</label><input type="range" class="dev-range" data-dskin="amtHue" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dskinv="amtHue">0</span></div>
+            <div class="dev-slider-row"><label>Saturation</label><input type="range" class="dev-range" data-dskin="amtSat" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dskinv="amtSat">0</span></div>
+            <div class="dev-slider-row"><label>Brightness</label><input type="range" class="dev-range" data-dskin="amtLuma" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dskinv="amtLuma">0</span></div>
+            <div class="dev-slider-row"><label>Skin Smooth</label><input type="range" class="dev-range" data-dskin="smooth" min="0" max="100" step="1" value="0"><span class="dev-val" data-dskinv="smooth">0</span></div>
+          </div>
+        </div>
+
+        <!-- SVILUPPO BIANCO & NERO (6 CANALI COLORE + SPLIT TONING) -->
+        <div class="dev-card" data-dsec="color" data-card-id="card-bw">
+          <div class="dev-card-head">
+            <span>Black &amp; White</span>
+            <div class="dev-head-actions">
+              <label class="tiny-check" title="Enable 6-channel Black &amp; White conversion"><input type="checkbox" id="dev-bw-enabled"> Enable B&amp;W</label>
+              <button class="dev-mini-btn" data-dreset="bw" title="Reset Black &amp; White">↺</button>
+            </div>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-crop-actions" style="gap:3px;margin-bottom:2px;">
+              <button class="dev-mini-btn" data-bwpreset="neutral" title="Balanced Neutral B&amp;W">Neutral</button>
+              <button class="dev-mini-btn" data-bwpreset="red_filter" title="Red Filter (dramatic dark skies)">Red Flt</button>
+              <button class="dev-mini-btn" data-bwpreset="portrait" title="Soft Portrait (brightens skin tones)">Portrait</button>
+              <button class="dev-mini-btn" data-bwpreset="high_contrast" title="High Contrast">Contrast</button>
+              <button class="dev-mini-btn" data-bwpreset="sepia" title="Warm Sepia Split Tone">Sepia</button>
+              <button class="dev-mini-btn" data-bwpreset="selenium" title="Cool Selenium Split Tone">Selenium</button>
+            </div>
+            <div class="dev-slider-row"><label style="color:#F87171;">Red</label><input type="range" class="dev-range bw-r" data-dbw="red" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dbwv="red">0</span></div>
+            <div class="dev-slider-row"><label style="color:#FACC15;">Yellow</label><input type="range" class="dev-range bw-y" data-dbw="yellow" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dbwv="yellow">0</span></div>
+            <div class="dev-slider-row"><label style="color:#4ADE80;">Green</label><input type="range" class="dev-range bw-g" data-dbw="green" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dbwv="green">0</span></div>
+            <div class="dev-slider-row"><label style="color:#22D3EE;">Cyan</label><input type="range" class="dev-range bw-c" data-dbw="cyan" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dbwv="cyan">0</span></div>
+            <div class="dev-slider-row"><label style="color:#60A5FA;">Blue</label><input type="range" class="dev-range bw-b" data-dbw="blue" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dbwv="blue">0</span></div>
+            <div class="dev-slider-row"><label style="color:#E879F9;">Magenta</label><input type="range" class="dev-range bw-m" data-dbw="magenta" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dbwv="magenta">0</span></div>
+            <div class="dev-subdivider"></div>
+            <div class="dev-mini-hint" style="font-weight:700;color:var(--text);">Split Toning</div>
+            <div class="dev-slider-row"><label>Highl. Hue</label><input type="range" class="dev-range" data-dbw="hiHue" min="0" max="360" step="1" value="42"><span class="dev-val" data-dbwv="hiHue">42°</span></div>
+            <div class="dev-slider-row"><label>Highl. Sat</label><input type="range" class="dev-range" data-dbw="hiSat" min="0" max="100" step="1" value="0"><span class="dev-val" data-dbwv="hiSat">0</span></div>
+            <div class="dev-slider-row"><label>Shadow Hue</label><input type="range" class="dev-range" data-dbw="shHue" min="0" max="360" step="1" value="215"><span class="dev-val" data-dbwv="shHue">215°</span></div>
+            <div class="dev-slider-row"><label>Shadow Sat</label><input type="range" class="dev-range" data-dbw="shSat" min="0" max="100" step="1" value="0"><span class="dev-val" data-dbwv="shSat">0</span></div>
+          </div>
+        </div>
+
+        <!-- SIMULAZIONE PELLICOLA (32 PELLICOLE) & LUT (.CUBE) -->
+        <div class="dev-card" data-dsec="effects" data-card-id="card-film-lut">
+          <div class="dev-card-head">
+            <span>Film Simulation &amp; LUT</span>
+            <button class="dev-mini-btn" data-dreset="filmLut" title="Reset Film &amp; LUT">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-select-row">
+              <label>Film Stock</label>
+              <select id="dev-film-preset" class="sel-sm" style="max-width:176px;">
+                <option value="none">None</option>
+                <optgroup label="Kodak Color Negative">
+                  <option value="portra160">Kodak Portra 160</option>
+                  <option value="portra400">Kodak Portra 400</option>
+                  <option value="portra800">Kodak Portra 800</option>
+                  <option value="gold200">Kodak Gold 200</option>
+                  <option value="colorplus200">Kodak ColorPlus 200</option>
+                  <option value="ultramax400">Kodak Ultramax 400</option>
+                  <option value="ektar100">Kodak Ektar 100</option>
+                  <option value="proimage100">Kodak Pro Image 100</option>
+                </optgroup>
+                <optgroup label="Kodak Slide &amp; Cinema">
+                  <option value="ektachrome100">Kodak Ektachrome E100</option>
+                  <option value="kodachrome64">Kodak Kodachrome 64</option>
+                  <option value="vision250d">Kodak Vision3 250D</option>
+                  <option value="vision500t">Kodak Vision3 500T</option>
+                  <option value="cinestill800">CineStill 800T</option>
+                </optgroup>
+                <optgroup label="Fujifilm Simulations &amp; Films">
+                  <option value="provia100f">Fuji Provia 100F</option>
+                  <option value="velvia50">Fuji Velvia 50</option>
+                  <option value="velvia100">Fuji Velvia 100</option>
+                  <option value="classic_chrome">Fuji Classic Chrome</option>
+                  <option value="classic_neg">Fuji Classic Negative (Superia)</option>
+                  <option value="pro400h">Fuji Pro 400H</option>
+                  <option value="superia400">Fuji Superia X-TRA 400</option>
+                  <option value="eterna">Fuji Eterna Cinema</option>
+                  <option value="astia">Fuji Astia Soft</option>
+                </optgroup>
+                <optgroup label="Classic Black &amp; White">
+                  <option value="acros100">Fuji Acros 100 II (B&amp;W)</option>
+                  <option value="hp5">Ilford HP5 Plus 400 (B&amp;W)</option>
+                  <option value="delta100">Ilford Delta 100 (B&amp;W)</option>
+                  <option value="fp4">Ilford FP4 Plus 125 (B&amp;W)</option>
+                  <option value="panf50">Ilford Pan F Plus 50 (B&amp;W)</option>
+                  <option value="trix400">Kodak Tri-X 400 (B&amp;W)</option>
+                  <option value="tmax400">Kodak T-Max 400 (B&amp;W)</option>
+                  <option value="apx100">Agfa APX 100 (B&amp;W)</option>
+                </optgroup>
+                <optgroup label="Instant &amp; Creative">
+                  <option value="polaroid_sx70">Polaroid SX-70</option>
+                  <option value="lomo400">Lomography Color 400</option>
+                </optgroup>
+              </select>
+            </div>
+            <div class="dev-slider-row"><label>Strength</label><input type="range" class="dev-range" id="dev-film-int" min="0" max="100" step="1" value="100"><span class="dev-val" id="dev-film-int-v">100</span></div>
+            <button class="btn-xs" id="dev-film-to-layer" style="width:100%;" title="Create a separate layer with this film stock (editable opacity &amp; mask)">+ Apply Film on Separate Layer</button>
+            <div class="dev-subdivider"></div>
+            <input type="file" id="dev-lut-file" accept=".cube,.CUBE" style="display:none;">
+            <div class="dev-cpick-row">
+              <button class="dev-mini-btn" id="dev-lut-load">Load LUT (.cube)…</button>
+              <span class="dev-lut-name" id="dev-lut-name">No LUT</span>
+              <button class="dev-mini-btn" id="dev-lut-clear" title="Remove LUT">✕</button>
+            </div>
+            <div class="dev-slider-row"><label>LUT Strength</label><input type="range" class="dev-range" id="dev-lut-int" min="0" max="100" step="1" value="100"><span class="dev-val" id="dev-lut-int-v">100</span></div>
+          </div>
+        </div>
+
+        <!-- GRANA PELLICOLA -->
+        <div class="dev-card" data-dsec="effects">
+          <div class="dev-card-head">
+            <span>Film Grain</span>
+            <button class="dev-mini-btn" data-dreset="grain" title="Reset Film Grain">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-select-row">
+              <label>Grain Type</label>
+              <select id="dev-grain-type" class="sel-sm">
+                <option value="fine">Fine Grain</option>
+                <option value="silver">Silver Rich</option>
+                <option value="soft">Soft Grain</option>
+                <option value="cubic">Cubic Grain</option>
+                <option value="tabular">Tabular Grain</option>
+                <option value="harsh">Harsh Grain</option>
+              </select>
+            </div>
+            <div class="dev-slider-row"><label>Impact</label><input type="range" class="dev-range" data-dgrain="impact" min="0" max="100" step="1" value="0"><span class="dev-val" data-dgrainv="impact">0</span></div>
+            <div class="dev-slider-row"><label>Granularity</label><input type="range" class="dev-range" data-dgrain="granularity" min="0" max="100" step="1" value="35"><span class="dev-val" data-dgrainv="granularity">35</span></div>
+            <div class="dev-slider-row dev-grain-seed-row">
+              <label>Seed</label>
+              <input type="range" class="dev-range" data-dgrain="seed" min="1" max="999" step="1" value="1">
+              <span class="dev-val" data-dgrainv="seed">1</span>
+              <button type="button" class="dev-mini-btn dev-grain-rnd-btn" id="dev-grain-seed-rnd" title="Randomize grain pattern seed">🎲</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIGNETTATURA -->
+        <div class="dev-card" data-dsec="effects">
+          <div class="dev-card-head">
+            <span>Vignette</span>
+            <button class="dev-mini-btn" data-dreset="vignettePro" title="Reset Vignette">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-slider-row"><label>Amount</label><input type="range" class="dev-range" data-dvig="amount" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dvigv="amount">0</span></div>
+            <div class="dev-slider-row"><label>Midpoint</label><input type="range" class="dev-range" data-dvig="midpoint" min="0" max="100" step="1" value="50"><span class="dev-val" data-dvigv="midpoint">50</span></div>
+            <div class="dev-slider-row"><label>Roundness</label><input type="range" class="dev-range" data-dvig="roundness" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dvigv="roundness">0</span></div>
+            <div class="dev-slider-row"><label>Feather</label><input type="range" class="dev-range" data-dvig="feather" min="0" max="100" step="1" value="50"><span class="dev-val" data-dvigv="feather">50</span></div>
+            <div class="dev-slider-row"><label>Highlights</label><input type="range" class="dev-range" data-dvig="highlights" min="0" max="100" step="1" value="0"><span class="dev-val" data-dvigv="highlights">0</span></div>
+          </div>
+        </div>
+
+        <!-- CHIAREZZA & DETTAGLI -->
+        <div class="dev-card" data-dsec="effects" data-card-id="card-detail">
+          <div class="dev-card-head">
+            <span>Clarity &amp; Sharpening</span>
+            <button class="dev-mini-btn" data-dreset="detail" title="Reset Details">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-slider-row"><label>Clarity</label><input type="range" class="dev-range" data-dkey="clarity" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="clarity">0</span></div>
+            <div class="dev-slider-row"><label>Structure</label><input type="range" class="dev-range" data-dkey="structure" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="structure">0</span></div>
+            <div class="dev-slider-row"><label>Sharpness</label><input type="range" class="dev-range" data-dkey="sharpness" min="0" max="100" step="1" value="0"><span class="dev-val" data-dval="sharpness">0</span></div>
+          </div>
+        </div>
+
+        <!-- PROSPETTIVA & GEOMETRIA -->
+        <div class="dev-card" data-dsec="crop" data-card-id="card-geometry">
+          <div class="dev-card-head">
+            <span>Perspective &amp; Geometry</span>
+            <button class="dev-mini-btn" data-dreset="geometry" title="Reset Geometry &amp; Guides">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-geo-upright-bar">
+              <button type="button" class="btn-xs" data-dgeo-auto="auto" title="Balanced automatic perspective correction">✨ Auto</button>
+              <button type="button" class="btn-xs" data-dgeo-auto="level" title="Automatically level horizon">⬌ Level</button>
+              <button type="button" class="btn-xs" data-dgeo-auto="vertical" title="Automatically straighten vertical lines">⇳ Vertical</button>
+              <button type="button" class="btn-xs" data-dgeo-auto="full" title="Full perspective correction (vertical + horizontal)">⊞ Full</button>
+            </div>
+            <div class="dev-geo-guide-bar">
+              <button type="button" class="btn-xs dev-geo-guide-btn" id="dev-geo-guide-btn" title="Draw 2–4 guide lines along vertical or horizontal edges directly on the photo">📐 Guides <span id="dev-geo-guide-cnt">0/4</span></button>
+              <button type="button" class="btn-xs" id="dev-geo-guide-clear" title="Remove all guide lines">✕ Clear</button>
+            </div>
+            <div class="dev-mini-hint" id="dev-geo-guide-hint" style="display:none;margin-bottom:4px;">Drag 2–4 lines along vertical/horizontal edges · Double-click or right-click to delete</div>
+            <div class="dev-slider-row"><label>Vertical</label><input type="range" class="dev-range" data-dgeo="vertical" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dgeoval="vertical">0</span></div>
+            <div class="dev-slider-row"><label>Horizontal</label><input type="range" class="dev-range" data-dgeo="horizontal" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dgeoval="horizontal">0</span></div>
+            <div class="dev-slider-row"><label>Rotate °</label><input type="range" class="dev-range" data-dgeo="rotate" min="-45" max="45" step="0.2" value="0"><span class="dev-val" data-dgeoval="rotate">0.0°</span></div>
+            <div class="dev-slider-row"><label>Aspect</label><input type="range" class="dev-range" data-dgeo="aspect" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dgeoval="aspect">0</span></div>
+            <div class="dev-slider-row"><label>Scale %</label><input type="range" class="dev-range" data-dgeo="scale" min="50" max="200" step="1" value="100"><span class="dev-val" data-dgeoval="scale">100</span></div>
+            <div class="dev-slider-row"><label>Offset X</label><input type="range" class="dev-range" data-dgeo="offsetX" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dgeoval="offsetX">0</span></div>
+            <div class="dev-slider-row"><label>Offset Y</label><input type="range" class="dev-range" data-dgeo="offsetY" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dgeoval="offsetY">0</span></div>
+            <div class="dev-crop-actions" style="margin-top:3px;gap:10px;flex-wrap:wrap;">
+              <label class="tiny-check"><input type="checkbox" id="dev-geo-autoscale-chk" checked> Auto crop borders</label>
+              <label class="tiny-check"><input type="checkbox" id="dev-geo-grid-chk"> Perspective grid</label>
+            </div>
+          </div>
+        </div>
+
+        <!-- RITAGLIO, ROTAZIONE & GUIDE DI COMPOSIZIONE -->
+        <div class="dev-card" data-dsec="crop" data-card-id="card-crop">
+          <div class="dev-card-head">
+            <span>Crop &amp; Composition</span>
+            <div class="dev-head-actions">
+              <button class="dev-mini-btn" id="dev-crop-toggle-card" title="Toggle interactive crop overlay on photo (C)">✂ Crop</button>
+              <button class="dev-mini-btn" data-dreset="crop" title="Reset Crop &amp; Rotation">↺</button>
+            </div>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-crop-dims-box" id="dev-crop-dims-box">
+              <div>Resolution: <strong id="dev-crop-px-readout">— × — px</strong></div>
+              <div>Print (<span id="dev-crop-dpi-lbl">300</span> DPI): <strong id="dev-crop-cm-readout">— × — cm</strong></div>
+            </div>
+            <div class="dev-select-row">
+              <label>Ratio</label>
+              <div style="display:flex;gap:4px;flex:1;justify-content:flex-end;">
+                <select id="dev-crop-aspect" class="sel-sm" style="max-width:152px;">
+                  <option value="free">Freeform</option>
+                  <option value="orig">Original (Locked)</option>
+                  <option value="1:1">1:1 (Square)</option>
+                  <option value="3:2">3:2 (Full Frame / 35mm)</option>
+                  <option value="2:3">2:3 (Portrait 35mm)</option>
+                  <option value="4:3">4:3 (Medium Format / MFT)</option>
+                  <option value="3:4">3:4 (Portrait 4:3)</option>
+                  <option value="4:5">4:5 (Portrait / 8×10)</option>
+                  <option value="5:4">5:4 (Large Format)</option>
+                  <option value="5:7">5:7 (Print 5×7)</option>
+                  <option value="7:5">7:5 (Landscape 7×5)</option>
+                  <option value="16:9">16:9 (Widescreen / HD)</option>
+                  <option value="9:16">9:16 (Vertical 9:16)</option>
+                  <option value="21:9">21:9 (Cinema Scope)</option>
+                  <option value="a4p">A4 / ISO Portrait</option>
+                  <option value="a4l">A4 / ISO Landscape</option>
+                </select>
+                <button class="dev-mini-btn" id="dev-crop-flip-orient" title="Flip Landscape / Portrait orientation">⇄</button>
+              </div>
+            </div>
+            <div class="dev-select-row">
+              <label>Reference DPI</label>
+              <select id="dev-crop-dpi" class="sel-sm" style="max-width:128px;">
+                <option value="300" selected>300 DPI (Print)</option>
+                <option value="240">240 DPI (Fine Art)</option>
+                <option value="150">150 DPI (Draft)</option>
+                <option value="72">72 DPI (Screen)</option>
+              </select>
+            </div>
+            <div class="dev-select-row">
+              <label>Comp. Guide</label>
+              <div style="display:flex;gap:4px;flex:1;justify-content:flex-end;">
+                <select id="dev-comp-guide-card" class="sel-sm" style="max-width:152px;">
+                  <option value="none">None</option>
+                  <option value="thirds">Rule of Thirds (3×3)</option>
+                  <option value="golden">Golden Ratio (Phi)</option>
+                  <option value="spiral">Golden Spiral (Fibonacci)</option>
+                  <option value="diagonals">Diagonals &amp; Triangles</option>
+                  <option value="center">Center / Crosshair + Grid</option>
+                </select>
+                <button class="dev-mini-btn" id="dev-comp-flip-btn" title="Rotate/Flip Golden Spiral or Triangles orientation">↻</button>
+              </div>
+            </div>
+            <div class="dev-slider-row"><label>Straighten °</label><input type="range" class="dev-range" id="dev-crop-angle" min="-45" max="45" step="0.2" value="0"><span class="dev-val" id="dev-crop-angle-val">0.0°</span></div>
+            <div class="dev-crop-actions">
+              <button class="btn-xs" id="dev-rot-left">↶ 90°</button>
+              <button class="btn-xs" id="dev-rot-right">↷ 90°</button>
+              <button class="btn-xs btn-accent" id="dev-crop-apply-btn" style="display:none;margin-left:auto;">✓ Apply</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- SPLITTER + COLONNA EXIF & STORICO APRIBILE/CHIUDIBILE -->
+    <div class="col-resizer" id="dev-right-resizer" style="display:none;" title="Drag to resize EXIF &amp; History column"></div>
+    <aside class="dev-right-panel hidden" id="dev-right-panel">
+      <div class="dev-right-section">
+        <div class="dev-card-head">
+          <span>EXIF &amp; Color Management</span>
+          <span class="dev-sidecar-badge" id="dev-icc-badge">sRGB</span>
+        </div>
+        <div class="dev-right-exif" id="dev-right-exif"></div>
+      </div>
+      <div class="dev-history-drawer" id="dev-history-drawer">
+        <button class="dev-history-toggle" id="dev-history-toggle" title="Expand/Collapse Edit History">
+          <span class="sec-chev">▾</span>
+          <span>Edit History</span>
+          <span class="dev-hist-readout" id="dev-history-count">0</span>
+        </button>
+        <div class="dev-history-list" id="dev-history-list"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ==================== TETHER & LIVE VIEW STUDIO WORKSPACE ==================== -->
+  <div class="tether-workspace" id="tether-workspace" style="display:none;">
+    <!-- COLONNA SINISTRA: ESPOSIZIONE, FOTOCAMERA LCD, FUOCO, IMPOSTAZIONI, DESTINAZIONE -->
+    <aside class="dev-tools-panel tether-left-col" id="tether-tools-panel">
+      <div class="dev-tools-scroll">
+        <!-- VALUTAZIONE ESPOSIZIONE (ISTOGRAMMA RGB LIVE + BARRA EV) -->
+        <div class="dev-card">
+          <div class="dev-card-head">
+            <span>Exposure Evaluation</span>
+            <span class="dev-hist-readout" id="tether-exp-readout">Live</span>
+          </div>
+          <div class="dev-card-body">
+            <canvas id="tether-exp-hist" width="276" height="90"></canvas>
+            <div class="tether-ev-meter" title="EV Exposure Meter (-2 .. +2)">
+              <div class="tether-ev-labels"><span>-2</span><span>-1</span><span>0</span><span>+1</span><span>+2</span></div>
+              <div class="tether-ev-bar">
+                <div class="tether-ev-needle" id="tether-ev-needle" style="left:50%;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- FOTOCAMERA (CONNESSIONE USB PTP + DISPLAY LCD + SCATTO + LIVE VIEW) -->
+        <div class="dev-card">
+          <div class="dev-card-head">
+            <span>Camera</span>
+            <span class="dev-sidecar-badge" id="tether-cam-badge">Disconnected</span>
+          </div>
+          <div class="dev-card-body">
+            <div class="tether-cam-sel-row">
+              <select id="tether-cam-select" class="sel-sm" style="flex:1;min-width:0;" title="Detected USB PTP Cameras">
+                <option value="">Scanning USB cameras…</option>
+              </select>
+              <button class="dev-mini-btn" id="tether-cam-refresh" title="Scan for connected USB cameras">↻</button>
+              <button class="dev-mini-btn active" id="tether-cam-connect" title="Connect or disconnect selected camera">Connect</button>
+            </div>
+
+            <!-- DISPLAY LCD FOTOCAMERA -->
+            <div class="tether-lcd-grid">
+              <div class="tether-lcd-main">
+                <div class="tether-lcd-row">
+                  <span class="tether-lcd-mode" id="tlcd-mode">--</span>
+                  <div class="tether-lcd-ctl" title="Shutter speed (click − / + to adjust)">
+                    <button class="tlcd-step" id="tlcd-shutter-dn" title="Slower shutter">−</button>
+                    <strong class="tether-lcd-val" id="tlcd-shutter">--</strong>
+                    <button class="tlcd-step" id="tlcd-shutter-up" title="Faster shutter">+</button>
+                  </div>
+                </div>
+                <div class="tether-lcd-mid">
+                  <span class="tether-lcd-batt" id="tlcd-batt" title="Camera battery">🔋 --</span>
+                  <span class="tether-lcd-ev" id="tlcd-ev" title="EV Compensation">±0.0</span>
+                </div>
+                <div class="tether-lcd-row">
+                  <div class="tether-lcd-ctl" title="ISO Sensitivity">
+                    <span class="tether-lcd-sub">ISO</span>
+                    <button class="tlcd-step" id="tlcd-iso-dn" title="Decrease ISO">−</button>
+                    <strong class="tether-lcd-val sm" id="tlcd-iso">--</strong>
+                    <button class="tlcd-step" id="tlcd-iso-up" title="Increase ISO">+</button>
+                  </div>
+                  <div class="tether-lcd-ctl" title="Aperture (f-stop)">
+                    <button class="tlcd-step" id="tlcd-ap-dn" title="Wider aperture">−</button>
+                    <strong class="tether-lcd-val sm" id="tlcd-aperture">--</strong>
+                    <button class="tlcd-step" id="tlcd-ap-up" title="Narrower aperture">+</button>
+                  </div>
+                </div>
+                <div class="tether-lcd-foot">
+                  <span id="tlcd-drive" title="Drive Mode">Single</span>
+                  <span id="tlcd-metering" title="Metering Mode">Multi</span>
+                </div>
+              </div>
+
+              <div class="tether-lcd-side">
+                <div class="tether-lcd-pills">
+                  <div class="tether-lcd-pill" id="tlcd-wb" title="White Balance">☀ --</div>
+                  <div class="tether-lcd-pill" id="tlcd-quality" title="Quality / Format">RAW</div>
+                </div>
+                <div class="tether-shutter-wrap">
+                  <button class="tether-lv-circle" id="tether-btn-lv-circle" title="Start / Stop Live View (L)">🎥</button>
+                  <button class="tether-shutter-big" id="tether-btn-shutter-big" title="Remote shutter release (Cmd/Ctrl+K)">
+                    <span></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- MESSA A FUOCO FOTOCAMERA (PASSO FINE MF + AF) -->
+        <div class="dev-card">
+          <div class="dev-card-head">
+            <span>Camera Focus</span>
+            <span class="dev-mini-hint" id="tlcd-focus-mode">--</span>
+          </div>
+          <div class="dev-card-body">
+            <div class="tether-focus-bar">
+              <button class="dev-mini-btn" data-tfocus="-3" title="Focus near (large step)">‹‹‹</button>
+              <button class="dev-mini-btn" data-tfocus="-2" title="Focus near (medium step)">‹‹</button>
+              <button class="dev-mini-btn" data-tfocus="-1" title="Focus near (fine step)">‹</button>
+              <button class="btn-xs btn-accent" id="tether-af-btn" title="Trigger Autofocus (AF)">AF</button>
+              <button class="dev-mini-btn" data-tfocus="1" title="Focus far (fine step)">›</button>
+              <button class="dev-mini-btn" data-tfocus="2" title="Focus far (medium step)">››</button>
+              <button class="dev-mini-btn" data-tfocus="3" title="Focus far (large step)">›››</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- IMPOSTAZIONI FOTOCAMERA (CONTROLLO REMOTO COMPLETO + RICERCA) -->
+        <div class="dev-card">
+          <div class="dev-card-head">
+            <span>Camera Settings</span>
+            <button class="dev-mini-btn" id="tether-settings-refresh" title="Refresh settings from camera">↻</button>
+          </div>
+          <div class="dev-card-body">
+            <input type="search" id="tether-settings-search" class="dev-text-inp" placeholder="🔍 Search setting (ISO, WB, Shutter…)" style="width:100%;margin-bottom:4px;">
+            <div class="tether-settings-list" id="tether-settings-list">
+              <div class="dev-mini-hint">Connect a USB camera (PTP / PC Remote mode) and click <strong>Connect</strong> to control all shooting parameters.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CARTELLA DESTINAZIONE & DENOMINAZIONE ACQUISIZIONE -->
+        <div class="dev-card">
+          <div class="dev-card-head">
+            <span>Capture Folder &amp; Naming</span>
+            <span class="dev-sidecar-badge" id="tether-shot-count" title="Shots captured in this session">0 shots</span>
+          </div>
+          <div class="dev-card-body">
+            <div class="tether-dest-box" style="margin-top:0;">
+              <label class="tether-dest-label" for="tether-dest-dir">Capture destination folder</label>
+              <div class="tether-dest-row">
+                <input type="text" id="tether-dest-dir" class="dev-text-inp" placeholder="Choose destination folder…" title="Folder where tethered shots are saved">
+                <button class="btn-xs btn-accent" id="tether-pick-folder" title="Choose folder from system picker">Browse…</button>
+              </div>
+              <div class="tether-dest-actions">
+                <button class="dev-mini-btn" id="tether-new-subfolder" title="Create a new session subfolder">+ Session</button>
+                <button class="dev-mini-btn" id="tether-use-current" title="Use currently open Library folder">Use Library</button>
+                <button class="dev-mini-btn" id="tether-reveal-folder" title="Reveal in Finder / File Explorer">Reveal</button>
+              </div>
+              <label class="tiny-check" style="margin-top:3px;">
+                <input type="checkbox" id="tether-sync-lib" checked> Sync with Library
+              </label>
+            </div>
+
+            <div class="tether-naming-box">
+              <div class="dev-select-row">
+                <label>Name</label>
+                <input type="text" id="tether-name-prefix" class="dev-text-inp" placeholder="e.g. STUDIO_SHOOT" style="flex:1;min-width:0;">
+              </div>
+              <div class="dev-select-row">
+                <label>Counter</label>
+                <div style="display:flex;gap:4px;align-items:center;flex:1;">
+                  <input type="number" id="tether-shot-counter" class="dev-text-inp" min="1" max="99999" value="1" style="width:74px;">
+                  <button class="dev-mini-btn" id="tether-counter-reset" title="Reset counter to 1">↺ 1</button>
+                </div>
+              </div>
+              <div class="dev-mini-hint" id="tether-name-preview">Example: original camera filename</div>
+            </div>
+
+            <div class="dev-crop-actions" style="margin-top:6px;">
+              <button class="btn-xs" id="tether-watch-toggle" style="flex:1;" title="Watch folder for new files written by external tether apps">▶ Hot Folder</button>
+              <button class="btn-xs" id="tether-open-dev">Open in Develop</button>
+            </div>
+            <div class="dev-mini-hint" id="tether-watch-status" style="margin-top:4px;">Ready · Connect USB PTP camera or start Hot Folder</div>
+          </div>
+        </div>
+
+        <!-- REGOLAZIONI PROSSIMA ACQUISIZIONE (APPLICA MODIFICHE AGLI SCATTI SUCCESSIVI) -->
+        <div class="dev-card">
+          <div class="dev-card-head">
+            <span>Next Capture Adjustments</span>
+            <span class="dev-sidecar-badge" id="tether-next-adj-badge">Active</span>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-select-row">
+              <label>Apply from</label>
+              <select id="tether-next-adj-mode" class="sel-sm" style="flex:1;min-width:0;" title="Choose which adjustments apply automatically to incoming shots (sidecar-only)">
+                <option value="last_shot" selected>Copy from Last Shot</option>
+                <option value="active_dev">Copy from Active Develop Photo</option>
+                <option value="clipboard">Copy from Clipboard (Selective)</option>
+                <option value="none">None (Original)</option>
+              </select>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px;margin-top:5px;">
+              <label class="tiny-check" title="Clone adjustment layers and PNG masks onto each new shot">
+                <input type="checkbox" id="tether-next-adj-layers" checked> Include Layers &amp; Masks
+              </label>
+              <label class="tiny-check" title="Also copy crop, rotation and perspective from previous shot (ideal on tripod)">
+                <input type="checkbox" id="tether-next-adj-crop"> Include Crop &amp; Perspective
+              </label>
+              <label class="tiny-check" title="Automatically open each incoming shot already developed when working in Develop">
+                <input type="checkbox" id="tether-auto-open-dev" checked> Auto-open in Develop on arrival
+              </label>
+            </div>
+            <div class="dev-mini-hint" id="tether-next-adj-info" style="margin-top:5px;">Source: last edited shot (Sidecar-Only)</div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- SPLITTER SINISTRO TETHER -->
+    <div class="col-resizer" id="tether-left-resizer" title="Drag to resize Camera panel (double-click to reset)"></div>
+
+    <!-- MONITOR CENTRALE LIVE VIEW & ULTIMO SCATTO -->
+    <div class="dev-stage-wrap">
+      <div class="dev-topbar tether-topbar">
+        <div class="tether-tb-group">
+          <button class="dev-tbtn accent" id="tether-lv-toggle" title="Start / Stop Live View Monitor (L)">▶ Start Live View</button>
+          <button class="dev-tbtn" id="tether-capture-btn" title="Capture shot from camera (Cmd/Ctrl+K)">📷 Capture</button>
+          <span class="sep-dot">·</span>
+          <button class="dev-tbtn" id="tether-tb-overlay" title="Show / Hide Reference Overlay">Overlay</button>
+          <button class="dev-tbtn" id="tether-tb-grid" title="Show / Hide Alignment Grid">Grid</button>
+          <button class="dev-tbtn" id="tether-tb-bw" title="Black &amp; White Live View Preview">B&amp;W</button>
+          <button class="dev-tbtn" id="tether-tb-focus" title="Live Focus Mask for sharpness check">Focus</button>
+        </div>
+        <div class="dev-file-info" style="justify-content:flex-end;">
+          <span class="dev-sidecar-badge" id="tether-lv-badge" style="display:none;">LIVE</span>
+          <strong id="tether-filename" style="max-width:200px;">Live View Monitor</strong>
+          <span class="dev-exif-pill" id="tether-meta">Connect USB camera or select a shot</span>
+        </div>
+        <div class="dev-view-actions">
+          <button class="dev-tbtn" id="tether-view-mode-btn" title="Toggle Live View / Last Shot">Last Shot</button>
+          <button class="dev-tbtn active" id="tether-btn-right-pane" title="Show / Hide Live View Controls, Grid &amp; Overlay panel">LV Controls</button>
+        </div>
+      </div>
+
+      <div class="dev-canvas-wrap" id="tether-stage">
+        <div class="tether-viewport" id="tether-viewport">
+          <div class="tether-pan-layer" id="tether-pan-layer">
+            <img id="tether-main-img" class="tether-main-img" alt="" style="display:none;">
+            <img id="tether-lv-img" class="tether-main-img" alt="" style="display:none;">
+            <canvas id="tether-focus-canvas" class="tether-focus-canvas" style="display:none;"></canvas>
+            <img id="tether-ov-img" class="tether-ov-img" alt="" style="display:none;">
+          </div>
+          <canvas id="tether-grid-canvas" class="tether-grid-canvas" style="display:none;"></canvas>
+          <div class="dev-empty-state" id="tether-empty">
+            Connect a USB camera in <strong>PC Remote / PTP</strong> mode and click <strong>Connect → Start Live View</strong>, or select a shot in <strong>Library</strong>.
+          </div>
+        </div>
+      </div>
+
+      <!-- STRISCIA ULTIMI SCATTI SESSIONE TETHER -->
+      <div class="tether-recent-strip" id="tether-recent-strip" style="display:none;"></div>
+
+      <!-- BARRA ZOOM MONITOR LIVE VIEW -->
+      <div class="dev-zoombar">
+        <div class="zctl-left">
+          <button class="zbtn" id="tether-btn-zout" title="Zoom out (-)">−</button>
+          <div class="zslider-wrap">
+            <input type="range" class="dev-range zslider" id="tether-zoom-slider" min="0" max="100" step="0.5" value="25" list="dev-zoom-ticks">
+            <div class="zticks-row">
+              <button class="ztick-btn" data-tzoom="fit">Fit</button>
+              <button class="ztick-btn" data-tzoom="0.5">50%</button>
+              <button class="ztick-btn" data-tzoom="1">100%</button>
+              <button class="ztick-btn" data-tzoom="2">200%</button>
+              <button class="ztick-btn" data-tzoom="4">400%</button>
+            </div>
+          </div>
+          <button class="zbtn" id="tether-btn-zin" title="Zoom in (+)">+</button>
+          <span class="zpct-badge" id="tether-zoom-pct">Fit</span>
+        </div>
+        <div class="zctl-right">
+          <span class="zpan-hint">Space / Middle-drag: Pan · Cmd/Ctrl+K: Shoot · L: Live View</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- SPLITTER DESTRO LIVE VIEW -->
+    <div class="col-resizer" id="tether-right-resizer" title="Drag to resize Live View panel (double-click to reset)"></div>
+
+    <!-- COLONNA DESTRA: NAVIGATORE LIVE VIEW, COMANDI, GRIGLIA A COLORI & SOVRAPPOSIZIONE -->
+    <aside class="dev-tools-panel tether-right-col" id="tether-right-panel">
+      <div class="dev-tools-scroll">
+        <!-- NAVIGATORE LIVE VIEW -->
+        <div class="dev-card">
+          <div class="dev-card-head">
+            <span>Live View Navigator</span>
+            <button class="dev-mini-btn" id="tether-nav-fit" title="Fit view">Fit</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="tether-nav-wrap">
+              <canvas id="tether-nav-canvas" width="248" height="156" title="Click or drag to pan zoomed image"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- COMANDI LIVE VIEW -->
+        <div class="dev-card">
+          <div class="dev-card-head">
+            <span>Live View Controls</span>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-select-row">
+              <label>Orientation</label>
+              <select id="tether-lv-orient" class="sel-sm">
+                <option value="0">Default (0°)</option>
+                <option value="90">Rotate 90° CW</option>
+                <option value="180">Rotate 180°</option>
+                <option value="270">Rotate 90° CCW</option>
+              </select>
+            </div>
+            <div class="dev-slider-row">
+              <label>Brightness</label>
+              <input type="range" class="dev-range" id="tether-lv-bright" min="-50" max="80" step="1" value="0">
+              <span class="dev-val" id="tether-lv-bright-v">0</span>
+            </div>
+            <div class="dev-cpick-row" style="justify-content:space-between;margin-top:2px;">
+              <label class="tiny-check"><input type="checkbox" id="tether-lv-mirror"> Flip Horizontal</label>
+              <label class="tiny-check"><input type="checkbox" id="tether-lv-bw"> B&amp;W Preview</label>
+            </div>
+          </div>
+        </div>
+
+        <!-- GRIGLIA LIVE VIEW (TIPO + RIGHE/COLONNE + PALLINI COLORE) -->
+        <div class="dev-card">
+          <div class="dev-card-head">
+            <span>Grid</span>
+            <label class="tiny-check"><input type="checkbox" id="tether-grid-show"> Reveal</label>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-select-row">
+              <label>Type</label>
+              <select id="ov-grid" class="sel-sm">
+                <option value="rect">Rectangular</option>
+                <option value="thirds">Rule of Thirds</option>
+                <option value="golden">Golden Ratio</option>
+                <option value="center">Center Cross</option>
+                <option value="diag">Diagonals</option>
+              </select>
+            </div>
+            <div class="dev-slider-row">
+              <label>Columns</label>
+              <input type="range" class="dev-range" id="tether-grid-cols" min="2" max="12" step="1" value="3">
+              <span class="dev-val" id="tether-grid-cols-v">3</span>
+            </div>
+            <div class="dev-slider-row">
+              <label>Rows</label>
+              <input type="range" class="dev-range" id="tether-grid-rows" min="2" max="12" step="1" value="3">
+              <span class="dev-val" id="tether-grid-rows-v">3</span>
+            </div>
+            <div class="tether-grid-colors">
+              <span style="font-size:10.5px;color:var(--text-muted);">Color</span>
+              <div class="tether-gcol-dots">
+                <button class="tether-gcol-dot" data-gcol="#000000" style="background:#000000;" title="Black"></button>
+                <button class="tether-gcol-dot" data-gcol="#FFFFFF" style="background:#FFFFFF;" title="White"></button>
+                <button class="tether-gcol-dot active" data-gcol="#EF4444" style="background:#EF4444;" title="Red"></button>
+                <button class="tether-gcol-dot" data-gcol="#FACC15" style="background:#FACC15;" title="Yellow"></button>
+                <button class="tether-gcol-dot" data-gcol="#EC4899" style="background:#EC4899;" title="Magenta"></button>
+                <button class="tether-gcol-dot" data-gcol="#22D3EE" style="background:#22D3EE;" title="Cyan"></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SOVRAPPOSIZIONE REFERENCE (CON DRAG & DROP DIRETTO) -->
+        <div class="dev-card">
+          <div class="dev-card-head">
+            <span>Reference Overlay</span>
+            <button class="dev-mini-btn" id="ov-clear" title="Clear Overlay">✕</button>
+          </div>
+          <div class="dev-card-body">
+            <input type="file" id="ov-file-input" accept="image/*" style="display:none;">
+            <div class="tether-ov-dropzone" id="tether-ov-dropzone" title="Drop a reference image here or click to browse">
+              <span id="tether-ov-drop-lbl">Drop image here</span>
+            </div>
+            <div class="dev-crop-actions" style="margin:6px 0;">
+              <button class="btn-xs btn-accent" id="ov-load-btn" style="flex:1;">Choose File…</button>
+              <label class="tiny-check"><input type="checkbox" id="ov-visible" checked> Reveal</label>
+            </div>
+            <div class="dev-slider-row"><label>Opacity</label><input type="range" class="dev-range" id="ov-opacity" min="0" max="100" step="1" value="35"><span class="dev-val" id="ov-opacity-v">35%</span></div>
+            <div class="dev-slider-row"><label>Scale</label><input type="range" class="dev-range" id="ov-scale" min="20" max="200" step="1" value="100"><span class="dev-val" id="ov-scale-v">100%</span></div>
+            <div class="dev-slider-row"><label>Horizontal</label><input type="range" class="dev-range" id="ov-x" min="-50" max="50" step="0.5" value="0"><span class="dev-val" id="ov-x-v">0%</span></div>
+            <div class="dev-slider-row"><label>Vertical</label><input type="range" class="dev-range" id="ov-y" min="-50" max="50" step="0.5" value="0"><span class="dev-val" id="ov-y-v">0%</span></div>
+            <div class="dev-slider-row"><label>Rotation</label><input type="range" class="dev-range" id="ov-rot" min="-180" max="180" step="0.5" value="0"><span class="dev-val" id="ov-rot-v">0°</span></div>
+            <div class="dev-select-row" style="margin-top:4px;">
+              <label>Blend</label>
+              <select id="ov-blend" class="sel-sm">
+                <option value="normal">Normal</option>
+                <option value="difference">Difference (Align)</option>
+                <option value="screen">Screen</option>
+                <option value="multiply">Multiply</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  </div>
+
+  <!-- ==================== CONTEXT MENU TASTO DESTRO ==================== -->
+  <div class="ctx-menu" id="ctx-menu" style="display:none;">
+    <div id="ctx-meta-block">
+      <div class="ctx-section-title">Color Label</div>
+      <div class="ctx-colors" id="ctx-colors"></div>
+      <div class="ctx-section-title">Rating</div>
+      <div class="ctx-stars" id="ctx-stars"></div>
+      <div class="ctx-sep"></div>
+    </div>
+    <button class="ctx-item" data-cact="cut" id="ctx-cut-btn">✂ Cut</button>
+    <button class="ctx-item" data-cact="copy" id="ctx-copy-btn">⧉ Copy</button>
+    <button class="ctx-item" data-cact="paste" id="ctx-paste-btn" disabled>📋 Paste</button>
+    <div class="ctx-sep" id="ctx-sep-clip"></div>
+    <button class="ctx-item" data-cact="develop" id="ctx-develop-btn">✨ Open in Develop</button>
+    <button class="ctx-item" data-cact="edit-with" id="ctx-edit-with-btn">✎ Edit With…</button>
+    <div class="ctx-subwrap" id="ctx-previews-wrap">
+      <button class="ctx-item ctx-has-sub" type="button" id="ctx-previews-btn">🖼 Build / Rebuild Previews <span>▸</span></button>
+      <div class="ctx-submenu">
+        <div class="ctx-section-title">Rebuild selected (BagBridge/Cache/Proxies)</div>
+        <button class="ctx-item" data-cprev="16384">Full Resolution · 100% Original (Default)</button>
+        <button class="ctx-item" data-cprev="5120">5K Ultra · 5120 px</button>
+        <button class="ctx-item" data-cprev="3840">4K Studio · 3840 px</button>
+        <button class="ctx-item" data-cprev="2560">High · 2560 px</button>
+        <button class="ctx-item" data-cprev="1440">Light · 1440 px</button>
+        <div class="ctx-sep"></div>
+        <button class="ctx-item" data-cprev-folder="1">Rebuild entire folder (default size)</button>
+        <button class="ctx-item" data-cprev-del="1">Delete selected previews</button>
+      </div>
+    </div>
+    <button class="ctx-item" data-cact="reset-original" id="ctx-reset-orig-btn">↺ Reset to Original</button>
+    <button class="ctx-item" data-cact="preview" id="ctx-preview-btn">Quick Preview (Space)</button>
+    <button class="ctx-item" data-cact="open" id="ctx-open-btn">Open with Default App</button>
+    <button class="ctx-item" data-cact="reveal-tree" id="ctx-reveal-tree-btn">Reveal in Sidebar Tree</button>
+    <button class="ctx-item" data-cact="reveal" id="ctx-reveal-btn">Reveal in Finder / File Explorer</button>
+    <button class="ctx-item" data-cact="favorite" id="ctx-fav-btn">Add Folder to Favorites</button>
+    <div class="ctx-sep" id="ctx-sep-ren"></div>
+    <button class="ctx-item" data-cact="rename" id="ctx-rename-btn">Rename…</button>
+    <button class="ctx-item" data-cact="batch-rename" id="ctx-batch-rename-btn">Batch Rename…</button>
+    <button class="ctx-item" data-cact="new-folder" id="ctx-new-folder-btn" style="display:none;">+ New Folder…</button>
+  </div>
+
+  <!-- ==================== MODALE RINOMINA BATCH STUDIO ==================== -->
+  <div class="modal-backdrop" id="br-modal" style="display:none;">
+    <div class="br-dialog" role="dialog" aria-modal="true" aria-labelledby="br-title">
+      <div class="br-header">
+        <div class="br-title-group">
+          <h2 id="br-title">Batch Rename</h2>
+          <span class="br-count-badge" id="br-count-badge">0 items</span>
+        </div>
+        <div class="br-preset-bar">
+          <label class="br-inline-lbl" for="br-preset-sel">Preset:</label>
+          <select id="br-preset-sel" class="sel-sm br-preset-sel"></select>
+          <button class="btn-xs" id="br-save-preset" title="Save current setup as preset">+ Save</button>
+          <button class="btn-xs" id="br-del-preset" style="display:none;" title="Delete selected preset">Delete</button>
+          <button class="tbtn" id="br-close" title="Close (Esc)">✕</button>
+        </div>
+      </div>
+
+      <div class="br-body">
+        <!-- Sezione Controlli Studio -->
+        <div class="br-controls">
+          <div class="br-row">
+            <label class="br-lbl">Method</label>
+            <div class="br-method-tabs">
+              <button class="br-tab active" data-brmethod="tokens">Text &amp; Tokens</button>
+              <button class="br-tab" data-brmethod="replace">Find &amp; Replace</button>
+            </div>
+            <label class="br-lbl" style="margin-left:auto;">Order</label>
+            <select id="br-sort-order" class="sel-sm">
+              <option value="current">Current view order</option>
+              <option value="name">Filename (A → Z)</option>
+              <option value="date">Capture / Modified Date</option>
+            </select>
+          </div>
+
+          <!-- PANNELLO TESTO E TOKEN -->
+          <div id="br-pane-tokens" class="br-pane">
+            <div class="br-row">
+              <label class="br-lbl" for="br-job-name">Job Name</label>
+              <input type="text" id="br-job-name" class="inp-xs" placeholder="e.g. Shoot_Studio_01 (used by [Job Name] token)">
+            </div>
+
+            <div class="br-row br-row-top">
+              <label class="br-lbl" for="br-format">Ratio</label>
+              <div class="br-format-col">
+                <div class="br-format-input-row">
+                  <input type="text" id="br-format" class="inp-xs br-mono" value="{job_name}_{counter}" placeholder="Type text or click tokens below...">
+                  <button class="btn-xs" id="br-format-clear" title="Clear format">Clear</button>
+                </div>
+                <div class="br-token-visual" id="br-token-visual"></div>
+                <div class="br-token-palette" id="br-token-palette">
+                  <span class="br-pal-hint">Insert token:</span>
+                  <button type="button" class="br-tok-btn" data-tok="{job_name}">Job Name</button>
+                  <button type="button" class="br-tok-btn" data-tok="{counter}">Counter</button>
+                  <button type="button" class="br-tok-btn" data-tok="{name}">Image Name</button>
+                  <button type="button" class="br-tok-btn" data-tok="{folder}">Folder Name</button>
+                  <button type="button" class="br-tok-btn" data-tok="{exif_date}">Capture Date</button>
+                  <button type="button" class="br-tok-btn" data-tok="{year}">Year</button>
+                  <button type="button" class="br-tok-btn" data-tok="{month}">Month</button>
+                  <button type="button" class="br-tok-btn" data-tok="{day}">Day</button>
+                  <button type="button" class="br-tok-btn" data-tok="{time}">Time</button>
+                  <button type="button" class="br-tok-btn" data-tok="{today}">Today</button>
+                  <button type="button" class="br-tok-btn" data-tok="{rating}">Rating</button>
+                  <button type="button" class="br-tok-btn" data-tok="{label}">Label</button>
+                  <button type="button" class="br-tok-btn" data-tok="{camera}">Camera</button>
+                  <button type="button" class="br-tok-btn" data-tok="{iso}">ISO</button>
+                  <button type="button" class="br-tok-btn" data-tok="{focal}">Focal Length</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="br-row br-counter-row">
+              <label class="br-lbl">Counter</label>
+              <div class="br-inline-fields">
+                <label class="br-mini-field"><span>Start at</span><input type="number" id="br-cnt-start" class="inp-xs br-num" value="1" min="0" max="999999"></label>
+                <label class="br-mini-field"><span>Step</span><input type="number" id="br-cnt-step" class="inp-xs br-num" value="1" min="1" max="1000"></label>
+                <label class="br-mini-field"><span>Digits</span>
+                  <select id="br-cnt-digits" class="sel-sm">
+                    <option value="1">1 (1)</option>
+                    <option value="2">2 (01)</option>
+                    <option value="3">3 (001)</option>
+                    <option value="4" selected>4 (0001)</option>
+                    <option value="5">5 (00001)</option>
+                    <option value="6">6 (000001)</option>
+                  </select>
+                </label>
+                <button type="button" class="btn-xs" id="br-cnt-reset" title="Reset counter to 1">Reset to 1</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- PANNELLO TROVA E SOSTITUISCI -->
+          <div id="br-pane-replace" class="br-pane" style="display:none;">
+            <div class="br-row">
+              <label class="br-lbl" for="br-find">Find</label>
+              <input type="text" id="br-find" class="inp-xs" placeholder="Text to find in filename...">
+              <label class="br-lbl" for="br-replace" style="min-width:74px;">Replace</label>
+              <input type="text" id="br-replace" class="inp-xs" placeholder="Replacement text (empty to remove)">
+            </div>
+            <div class="br-row">
+              <label class="br-lbl"></label>
+              <div class="br-inline-fields">
+                <label class="tiny-check"><input type="checkbox" id="br-case-sens"> Case sensitive</label>
+                <label class="tiny-check"><input type="checkbox" id="br-use-regex"> Use Regular Expression (Regex)</label>
+              </div>
+            </div>
+          </div>
+
+          <!-- OPZIONI TRASFORMAZIONE COMUNI -->
+          <div class="br-row br-opts-row">
+            <label class="br-lbl">Options</label>
+            <div class="br-inline-fields">
+              <label class="br-mini-field"><span>Case</span>
+                <select id="br-case-mode" class="sel-sm">
+                  <option value="keep">Unchanged</option>
+                  <option value="lower">lowercase</option>
+                  <option value="upper">UPPERCASE</option>
+                  <option value="title">Title Case</option>
+                </select>
+              </label>
+              <label class="br-mini-field"><span>Spaces</span>
+                <select id="br-space-mode" class="sel-sm">
+                  <option value="keep">Unchanged</option>
+                  <option value="underscore">Replace with _</option>
+                  <option value="dash">Replace with -</option>
+                  <option value="remove">Remove spaces</option>
+                </select>
+              </label>
+              <label class="br-mini-field"><span>Extension</span>
+                <select id="br-ext-case" class="sel-sm">
+                  <option value="keep">Unchanged</option>
+                  <option value="lower">lowercase (.jpg)</option>
+                  <option value="upper">UPPERCASE (.JPG)</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <!-- BARRA ESEMPIO LIVE STUDIO -->
+          <div class="br-sample-bar">
+            <span class="br-sample-tag">SAMPLE</span>
+            <span class="br-sample-old" id="br-sample-old">—</span>
+            <span class="br-sample-arrow">→</span>
+            <strong class="br-sample-new" id="br-sample-new">—</strong>
+          </div>
+        </div>
+
+        <!-- TABELLA ANTEPRIMA PRIMA -> DOPO -->
+        <div class="br-preview-wrap">
+          <table class="br-table">
+            <thead>
+              <tr>
+                <th style="width:42px;">#</th>
+                <th>Current Name</th>
+                <th style="width:28px;"></th>
+                <th>New Name</th>
+                <th style="width:128px;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="br-preview-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="br-footer">
+        <div class="br-status-text" id="br-status-text">Sidecar .xmp synced automatically · 1-click Undo</div>
+        <div class="br-footer-actions">
+          <button class="btn-xs" id="br-cancel">Cancel</button>
+          <button class="btn-xs btn-accent" id="br-apply" disabled>Rename</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODALE ESPORTAZIONE RAPIDA & FORMULE (STUDIO) ==================== -->
+  <div class="modal-backdrop" id="dev-export-modal" style="display:none;">
+    <div class="br-dialog exp-dialog">
+      <div class="br-header">
+        <div>
+          <div class="br-title">Quick Export &amp; Recipes</div>
+          <div class="br-sub" id="dev-exp-sub">Export only on demand · Original/RAW files are never modified (sidecar-only .xmp / BagBridge/Settings/)</div>
+        </div>
+        <button class="tbtn" id="dev-exp-close" title="Close">✕</button>
+      </div>
+      <div class="exp-layout">
+        <!-- COLONNA SINISTRA: FORMULE SALVATE -->
+        <div class="exp-recipes-col">
+          <div class="exp-col-head">
+            <span>Export Recipes</span>
+            <div class="dev-head-actions">
+              <button class="dev-mini-btn" id="dev-exp-add" title="Create a new recipe">+ New</button>
+              <button class="dev-mini-btn" id="dev-exp-dup" title="Duplicate selected recipe">Duplicate</button>
+              <button class="dev-mini-btn" id="dev-exp-del" title="Delete selected recipe">✕</button>
+            </div>
+          </div>
+          <div class="exp-recipe-list" id="dev-exp-recipe-list"></div>
+          <div class="exp-scope-box">
+            <label for="dev-exp-scope">Export Scope</label>
+            <select id="dev-exp-scope" class="sel-sm" style="width:100%;">
+              <option value="current">Currently open photo</option>
+              <option value="selected" id="dev-exp-scope-sel">Selected photos in browser (1)</option>
+              <option value="developed">All developed photos in folder</option>
+              <option value="all_folder">All images in folder</option>
+            </select>
+            <div class="dev-mini-hint">Check multiple recipes to export multiple formats (e.g. Print TIFF + Web JPEG) in one click.</div>
+          </div>
+        </div>
+
+        <!-- COLONNA DESTRA: EDITOR FORMULA -->
+        <div class="exp-editor-col">
+          <div class="exp-grid-2">
+            <div class="exp-field">
+              <label>Recipe Name</label>
+              <input type="text" id="dev-exp-rname" class="search-input" placeholder="e.g. Client JPEG 2048px">
+            </div>
+            <div class="exp-field">
+              <label>Subfolder (blank = output root)</label>
+              <input type="text" id="dev-exp-subfolder" class="search-input" placeholder="e.g. JPEG_HQ or Web_2048">
+            </div>
+          </div>
+
+          <div class="exp-grid-2">
+            <div class="exp-field">
+              <label>File Format</label>
+              <select id="dev-exp-fmt" class="sel-sm" style="width:100%;">
+                <option value="jpg">JPEG (.jpg)</option>
+                <option value="tiff">TIFF (.tif · Lossless Print / Edit)</option>
+                <option value="psd">PSD (.psd · Layered Document)</option>
+                <option value="psb">PSB (.psb · Large Document)</option>
+                <option value="png">PNG (.png · Lossless)</option>
+                <option value="webp">WebP (.webp · Modern Web)</option>
+              </select>
+            </div>
+            <div class="exp-field">
+              <label>Bit Depth / Quality <strong id="dev-exp-qual-v">94%</strong></label>
+              <div style="display:flex;align-items:center;gap:6px;margin-top:2px;">
+                <select id="dev-exp-bitdepth" class="sel-sm" style="width:94px;display:none;" title="Color bit depth for TIFF, PSD and PSB">
+                  <option value="8">8-bit</option>
+                  <option value="16" selected>16-bit</option>
+                </select>
+                <input type="range" class="dev-range" id="dev-exp-qual" min="50" max="100" step="1" value="94" style="flex:1;">
+              </div>
+            </div>
+          </div>
+
+          <div class="exp-grid-2">
+            <div class="exp-field">
+              <label>ICC Color Profile</label>
+              <select id="dev-exp-icc" class="sel-sm" style="width:100%;">
+                <option value="srgb">sRGB IEC61966-2.1 (Web / Universal)</option>
+                <option value="display_p3">Display P3 (Wide Gamut)</option>
+                <option value="adobe_rgb">Adobe RGB (1998 · Pro Print)</option>
+              </select>
+            </div>
+            <div class="exp-field">
+              <label>Resolution (DPI)</label>
+              <select id="dev-exp-dpi" class="sel-sm" style="width:100%;">
+                <option value="72">72 DPI (Screen / Web)</option>
+                <option value="150">150 DPI (Draft / Digital)</option>
+                <option value="300" selected>300 DPI (Fine Art / Print)</option>
+                <option value="600">600 DPI (High Resolution)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="exp-grid-2">
+            <div class="exp-field">
+              <label>Scale / Resize</label>
+              <select id="dev-exp-scale-mode" class="sel-sm" style="width:100%;">
+                <option value="none">Original Dimensions (100%)</option>
+                <option value="long">Long Edge (px)</option>
+                <option value="short">Short Edge (px)</option>
+                <option value="width">Fixed Width (px)</option>
+                <option value="height">Fixed Height (px)</option>
+              </select>
+            </div>
+            <div class="exp-field">
+              <label>Size (pixels)</label>
+              <input type="number" id="dev-exp-scale-val" class="search-input" min="256" max="8192" step="1" value="2048">
+            </div>
+          </div>
+
+          <div class="exp-field">
+            <label>Filename Format (Tokens)</label>
+            <input type="text" id="dev-exp-namefmt" class="search-input" value="{name}_{recipe}" placeholder="{name}_{recipe}">
+            <div class="exp-token-bar">
+              <button class="exp-token-pill" data-etok="{name}">+ Filename</button>
+              <button class="exp-token-pill" data-etok="{recipe}">+ Recipe</button>
+              <button class="exp-token-pill" data-etok="{format}">+ Format</button>
+              <button class="exp-token-pill" data-etok="{date}">+ Date</button>
+              <button class="exp-token-pill" data-etok="{counter}">+ Counter</button>
+              <button class="exp-token-pill" data-etok="{folder}">+ Folder</button>
+            </div>
+            <div class="exp-preview-line">Preview: <code id="dev-exp-name-preview">IMG_0001_JPEG.jpg</code></div>
+          </div>
+
+          <div class="exp-field">
+            <label>Base Output Folder</label>
+            <div style="display:flex; gap:6px;">
+              <input type="text" id="dev-exp-dir" class="search-input" placeholder="Default: &lt;photo folder&gt;/Output">
+              <button class="btn-xs" id="dev-exp-pick">Browse…</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="exp-progress-wrap" id="dev-exp-progress-wrap" style="display:none;">
+        <div class="exp-progress-bar" id="dev-exp-progress-bar"></div>
+      </div>
+
+      <div class="br-footer">
+        <div class="br-status-text" id="dev-exp-status">No auto-saving to source images · Originals always remain untouched</div>
+        <div class="br-footer-actions">
+          <button class="btn-xs" id="dev-exp-cancel">Close</button>
+          <button class="btn-xs btn-accent" id="dev-exp-go">Export with Selected Recipes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODALE COPIA IMPOSTAZIONI SELETTIVE ==================== -->
+  <div class="modal-backdrop" id="dev-copy-modal" style="display:none;">
+    <div class="br-dialog copy-dialog">
+      <div class="br-header">
+        <div>
+          <div class="br-title">Copy Selective Adjustments</div>
+          <div class="br-sub">Choose which adjustment groups to copy and paste onto one or more images</div>
+        </div>
+        <button class="tbtn" id="dev-copy-close" title="Close">✕</button>
+      </div>
+      <div style="display:flex;gap:6px;padding:8px 16px 0 16px;">
+        <button class="dev-mini-btn" id="dev-copy-sel-all">All</button>
+        <button class="dev-mini-btn active" id="dev-copy-sel-mod">Modified Only</button>
+        <button class="dev-mini-btn" id="dev-copy-sel-none">None</button>
+      </div>
+      <div class="copy-grid" id="dev-copy-grid">
+        <label class="copy-chk-item" data-cg="cameraProfile"><input type="checkbox" value="cameraProfile" checked><span>Base Characteristics &amp; Curve</span></label>
+        <label class="copy-chk-item" data-cg="wb"><input type="checkbox" value="wb" checked><span>White Balance</span></label>
+        <label class="copy-chk-item" data-cg="exposure"><input type="checkbox" value="exposure" checked><span>Exposure, Contrast &amp; Sat.</span></label>
+        <label class="copy-chk-item" data-cg="hdr"><input type="checkbox" value="hdr" checked><span>High Dynamic Range (HDR)</span></label>
+        <label class="copy-chk-item" data-cg="curves"><input type="checkbox" value="curves" checked><span>Curves (Luma &amp; RGB)</span></label>
+        <label class="copy-chk-item" data-cg="colorBalance"><input type="checkbox" value="colorBalance" checked><span>Color Balance (3-Way)</span></label>
+        <label class="copy-chk-item" data-cg="colorEditor"><input type="checkbox" value="colorEditor" checked><span>Color Editor &amp; Tone Selection</span></label>
+        <label class="copy-chk-item" data-cg="skinTone"><input type="checkbox" value="skinTone" checked><span>Skin Tone (Portrait)</span></label>
+        <label class="copy-chk-item" data-cg="bw"><input type="checkbox" value="bw" checked><span>Black &amp; White</span></label>
+        <label class="copy-chk-item" data-cg="filmLut"><input type="checkbox" value="filmLut" checked><span>Film Simulation &amp; LUT</span></label>
+        <label class="copy-chk-item" data-cg="grain"><input type="checkbox" value="grain" checked><span>Film Grain</span></label>
+        <label class="copy-chk-item" data-cg="vignettePro"><input type="checkbox" value="vignettePro" checked><span>Vignette</span></label>
+        <label class="copy-chk-item" data-cg="detail"><input type="checkbox" value="detail" checked><span>Clarity, Structure &amp; Sharpening</span></label>
+        <label class="copy-chk-item" data-cg="lensGeo"><input type="checkbox" value="lensGeo"><span>Lens Correction &amp; Perspective</span></label>
+        <label class="copy-chk-item" data-cg="crop"><input type="checkbox" value="crop"><span>Crop &amp; Rotation</span></label>
+        <label class="copy-chk-item" data-cg="layers"><input type="checkbox" value="layers"><span>Local Layers (without masks)</span></label>
+      </div>
+      <div class="br-footer">
+        <div class="br-status-text" id="dev-copy-status">Groups marked with a blue dot were modified on this photo</div>
+        <div class="br-footer-actions">
+          <button class="btn-xs" id="dev-copy-cancel">Cancel</button>
+          <button class="btn-xs btn-accent" id="dev-copy-confirm">Copy Selected</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== CONTEXT MENU SVILUPPO (TASTO DESTRO) ==================== -->
+  <div class="ctx-menu" id="dev-ctx-menu" style="display:none;">
+    <button class="ctx-item" data-dact="edit-with" id="dctx-edit-with">✎ Edit With…</button>
+    <div class="ctx-subwrap" id="dctx-previews-wrap">
+      <button class="ctx-item ctx-has-sub" type="button" id="dctx-previews-btn">🖼 Build / Rebuild Previews <span>▸</span></button>
+      <div class="ctx-submenu">
+        <div class="ctx-section-title">RAW Preview Resolution (Proxies)</div>
+        <button class="ctx-item" data-dprev="16384">Full Resolution · 100% Original (Default)</button>
+        <button class="ctx-item" data-dprev="5120">5K Ultra · 5120 px</button>
+        <button class="ctx-item" data-dprev="3840">4K Studio · 3840 px</button>
+        <button class="ctx-item" data-dprev="2560">High · 2560 px</button>
+        <button class="ctx-item" data-dprev="1440">Light · 1440 px</button>
+        <div class="ctx-sep"></div>
+        <button class="ctx-item" data-dprev-folder="1">Rebuild Entire Folder</button>
+        <button class="ctx-item" data-dprev-del="1">Delete selected previews</button>
+      </div>
+    </div>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" data-dact="copy">Copy Adjustments…</button>
+    <button class="ctx-item" data-dact="paste" id="dctx-paste">Paste Adjustments</button>
+    <button class="ctx-item" data-dact="reset-original" id="dctx-reset-orig">↺ Reset to Original</button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" data-dact="reload">↻ Reload File from Disk (after external edit)</button>
+    <button class="ctx-item" data-dact="reveal">Reveal in Finder / File Explorer</button>
+  </div>
+
+  <!-- ==================== MENU CONTESTUALE PENNELLO (TASTO DESTRO SUL CANVAS) ==================== -->
+  <div class="brush-ctx-pop" id="dev-brush-ctx" style="display:none;">
+    <div class="bctx-head">
+      <strong id="bctx-title">Mask Brush</strong>
+      <span class="dev-mini-hint">[ / ] Size · Shift+[ / ] Hardness</span>
+    </div>
+    <div class="bctx-top-row">
+      <canvas id="bctx-preview" width="76" height="76"></canvas>
+      <div class="bctx-quick-tools" id="bctx-quick-tools"></div>
+    </div>
+    <div class="dev-slider-row"><label>Size</label><input type="range" class="dev-range" id="bctx-size" min="4" max="240" step="1" value="44"><span class="dev-val" id="bctx-size-v">44 px</span></div>
+    <div class="dev-slider-row"><label>Hardness</label><input type="range" class="dev-range" id="bctx-hardness" min="0" max="100" step="1" value="35"><span class="dev-val" id="bctx-hardness-v">35%</span></div>
+    <div class="dev-slider-row"><label>Feather</label><input type="range" class="dev-range" id="bctx-feather" min="0" max="100" step="1" value="65"><span class="dev-val" id="bctx-feather-v">65%</span></div>
+    <div class="dev-slider-row"><label id="bctx-flow-lbl">Flow</label><input type="range" class="dev-range" id="bctx-flow" min="5" max="100" step="1" value="85"><span class="dev-val" id="bctx-flow-v">85%</span></div>
+    <div class="bctx-foot">
+      <label class="tiny-check" id="bctx-ar-wrap"><input type="checkbox" id="bctx-autorefine" checked> Auto-Mask RGB</label>
+      <button class="dev-mini-btn" id="bctx-open-photo-menu" title="Open full photo context menu">Photo Menu ▸</button>
+    </div>
+  </div>
+
+  <!-- ==================== MODALE MODIFICA CON PROGRAMMA ESTERNO (ROUND-TRIP TIFF/PSD/PSB) ==================== -->
+  <div class="modal-backdrop" id="dev-editwith-modal" style="display:none;">
+    <div class="br-dialog copy-dialog" style="width:490px;">
+      <div class="br-header">
+        <div>
+          <div class="br-title">Edit with External Application</div>
+          <div class="br-sub" id="ew-sub">Create a color-managed variant (8/16-bit TIFF/PSD/PSB) in the same folder and open it in the selected editor</div>
+        </div>
+        <button class="tbtn" id="ew-close" title="Close">✕</button>
+      </div>
+      <div style="padding:12px 16px;display:flex;flex-direction:column;gap:10px;">
+        <div class="exp-field">
+          <label>External Editor Application</label>
+          <div style="display:flex;gap:6px;">
+            <select id="ew-editor-sel" class="sel-sm" style="flex:1;"></select>
+            <button class="btn-xs" id="ew-editor-pick" title="Choose another application installed on this computer">Browse…</button>
+          </div>
+        </div>
+        <div class="exp-field">
+          <label>Open Mode</label>
+          <select id="ew-mode" class="sel-sm" style="width:100%;">
+            <option value="variant">Create developed variant in same folder &amp; edit (Recommended)</option>
+            <option value="original">Open original file directly without creating a copy</option>
+          </select>
+        </div>
+        <div id="ew-variant-opts" style="display:flex;flex-direction:column;gap:9px;">
+          <div class="exp-grid-2">
+            <div class="exp-field">
+              <label>File Format</label>
+              <select id="ew-fmt" class="sel-sm" style="width:100%;">
+                <option value="tiff">TIFF (.tif · Lossless)</option>
+                <option value="psd" selected>PSD (.psd · Layered Document)</option>
+                <option value="psb">PSB (.psb · Large Document)</option>
+              </select>
+            </div>
+            <div class="exp-field">
+              <label>Color Bit Depth</label>
+              <select id="ew-bits" class="sel-sm" style="width:100%;">
+                <option value="16" selected>16-bit (Maximum editing quality)</option>
+                <option value="8">8-bit (Smaller file size)</option>
+              </select>
+            </div>
+          </div>
+          <div class="exp-grid-2">
+            <div class="exp-field">
+              <label>ICC Color Space</label>
+              <select id="ew-icc" class="sel-sm" style="width:100%;">
+                <option value="adobe_rgb" selected>Adobe RGB (1998 · Wide Gamut)</option>
+                <option value="srgb">sRGB IEC61966-2.1 (Standard)</option>
+                <option value="display_p3">Display P3 (Wide Gamut)</option>
+              </select>
+            </div>
+            <div class="exp-field">
+              <label>Resolution (DPI)</label>
+              <select id="ew-dpi" class="sel-sm" style="width:100%;">
+                <option value="300" selected>300 DPI</option>
+                <option value="240">240 DPI</option>
+                <option value="150">150 DPI</option>
+                <option value="72">72 DPI</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="dev-mini-hint">
+          The file saved by your external editor (.tif / .psd / .psb) stays in the same folder: BagBridge reads it color-managed and lets you stack further non-destructive edits on top.
+        </div>
+      </div>
+      <div class="br-footer">
+        <div class="br-status-text" id="ew-status">Ready</div>
+        <div class="br-footer-actions">
+          <button class="btn-xs" id="ew-cancel">Cancel</button>
+          <button class="btn-xs btn-accent" id="ew-go">Edit Now</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== FULLSCREEN LIGHTBOX / QUICK PREVIEW ==================== -->
+  <div class="lightbox" id="lightbox" style="display:none;">
+    <div class="lb-top">
+      <div class="lb-title-wrap">
+        <strong id="lb-title"></strong>
+        <span id="lb-meta"></span>
+      </div>
+      <div class="lb-controls">
+        <button class="tbtn" id="lb-zoom-btn" title="Zoom 1:1 / Fit">1:1</button>
+        <button class="tbtn" id="lb-open-os" title="Open with Default App">↗</button>
+        <button class="tbtn" id="lb-close" title="Close (Esc / Space)">✕</button>
+      </div>
+    </div>
+    <div class="lb-stage" id="lb-stage">
+      <button class="lb-nav lb-prev" id="lb-prev">‹</button>
+      <div class="lb-media-wrap" id="lb-media-wrap"></div>
+      <button class="lb-nav lb-next" id="lb-next">›</button>
+    </div>
+    <div class="lb-bottom">
+      <div class="lb-rate-group" id="lb-rate-group"></div>
+      <div class="lb-label-group" id="lb-label-group"></div>
+      <div class="lb-hint">← → Browse · 0–5 Stars · 6–9 Colors · Esc Close</div>
+    </div>
+  </div>
+
+  <div id="dev-floating-layer" class="dev-floating-layer"></div>
+  <div class="preview-job-pill" id="preview-job-pill" style="display:none;">
+    <div class="pjp-top">
+      <span id="pjp-label">Generating RAW previews…</span>
+      <strong id="pjp-count">0/0</strong>
+    </div>
+    <div class="pjp-track"><div class="pjp-bar" id="pjp-bar"></div></div>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+  <script src="develop.js"></script>
+</body>
+</html>

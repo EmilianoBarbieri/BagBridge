@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# macOS & Windows OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Large AI Models (>100 MB GitHub limit — download with scripts/download_models.py)
+app/models/*.onnx
+app/models/*.bin
+app/models/*.part
+
+# Compiled binaries, dylibs & installers (publish via GitHub Releases)
+*.dmg
+*.app/
+*.exe
+*.dll
+*.dylib
+*.so
+*.o
+*.icns
+dist/
+build/
+
+# Local test sessions / sidecars
+_TEST/
+BagBridge/
+*.bagdev.json
+*.preview.jpg
+*.edited.jpg

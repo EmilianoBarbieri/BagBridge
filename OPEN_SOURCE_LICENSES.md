@@ -1,0 +1,19 @@
+# Licenze Open Source & Verifica Pubblicazione GitHub — BagBridge
+
+Questo documento certifica la licenza open-source di **tutti i componenti** inclusi in BagBridge per una pubblicazione pulita e conforme su GitHub.
+
+| Componente | Uso in BagBridge | Licenza | Note GitHub |
+| :--- | :--- | :--- | :--- |
+| **Codice sorgente BagBridge** (`*.py`, `*.js`, `*.html`, `*.css`, `native/*.mm`) | Intera applicazione, motore GPU WebGL, parser RAW/MakerNotes, writer TIFF/PSD/PSB | **Tuo codice** (consigliato **MIT** o **Apache-2.0**) | 100% originale, pronto per repo pubblico |
+| **Profili ICC (`app/icc/*.icc`)** | Spazi colore sRGB, Adobe RGB (1998) Compatibile, Display P3 | **CC0 1.0 / Public Domain** | Generati matematicamente da specifiche pubbliche IEC/ISO/SMPTE, zero byte proprietari Apple/Adobe |
+| **Microsoft ONNX Runtime** (`libonnxruntime` / `onnxruntime-directml`) | Motore inferenza AI nativo 64-bit CPU/DirectML | **MIT License** | Commerciale & Open Source friendly |
+| **BiRefNet FP32 1024px** (`birefnet.onnx`) | Maschere AI Soggetto / Sfondo alta precisione | **MIT License** | Miglior modello open-source MIT (evitato RMBG-2.0 perché CC-BY-NC non commerciale!) |
+| **Meta SAM ViT-B** (`sam_encoder.onnx`, `sam_decoder.onnx`) | `⬚ Trova Oggetto AI` (box & click prompt) | **Apache-2.0 License** | Commerciale & Open Source friendly |
+| **SkySeg U²-Net** (`skyseg.onnx`) | Maschera AI Cielo neurale | **Apache-2.0 License** | Commerciale & Open Source friendly |
+| **Pillow** *(Windows)* | Decodifica/encoding immagini | **MIT-CMU License** | Dipendenza `pip` (non committata in git) |
+| **NumPy** *(Windows)* | Elaborazione array AI | **BSD-3-Clause** | Dipendenza `pip` |
+| **rawpy / LibRaw** *(Windows)* | Decodifica Camera RAW su Windows | **MIT / LGPL-2.1** | Dipendenza `pip` |
+| **Apple Vision / ColorSync / WebKit** *(macOS)* | API di sistema macOS | Framework di sistema OS | Linkati dinamicamente a runtime (non redistribuiti) |
+
+## Nota tecnica per la pubblicazione su GitHub
+- **File > 100 MB**: GitHub non permette file singoli oltre `100 MB` nei commit Git. I modelli `.onnx` (`birefnet.onnx`, `sam_encoder.onnx`, `skyseg.onnx`) e gli installer `.dmg` / `.exe` vanno esclusi via `.gitignore` e caricati comodamente come asset nelle **GitHub Releases** (che supportano fino a `2 GB` per file), insieme a uno script `download_models.py` per chi compila dai sorgenti!

@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BagBridge — Open-Source RAW Developer, Offline AI Masking &amp; USB Tethering Studio</title>
+  <meta name="description" content="By a photographer, for photographers — catalog-free, non-destructive GPU RAW developer, offline AI masking, USB PTP tethering & visual DAM for macOS and Windows 11. 100% Open Source." />
+  <link rel="icon" type="image/png" href="icon_512.png" />
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #08080B;
+      --card: #0C0C10;
+      --card-hover: #121218;
+      --border: rgba(255, 255, 255, 0.095);
+      --border-hi: rgba(56, 189, 248, 0.45);
+      --text: #F4F4F6;
+      --muted: #8E8E9A;
+      --accent: #3B82F6;
+      --sky: #38BDF8;
+      --ok: #10B981;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    a { color: inherit; text-decoration: none; }
+
+    .glow-bg {
+      position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background:
+        radial-gradient(640px 360px at 50% -60px, rgba(59, 130, 246, 0.17), transparent 72%),
+        radial-gradient(520px 320px at 85% 25%, rgba(56, 189, 248, 0.07), transparent 70%);
+    }
+
+    nav {
+      position: sticky; top: 0; z-index: 50;
+      background: rgba(0, 0, 0, 0.82);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-in {
+      max-width: 1120px; margin: 0 auto; padding: 13px 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 11px; font-weight: 700; font-size: 15.5px; letter-spacing: -0.01em; }
+    .brand img { width: 28px; height: 28px; border-radius: 7px; }
+    .nav-links { display: flex; align-items: center; gap: 22px; font-size: 13.5px; color: var(--muted); }
+    .nav-links a:hover { color: var(--text); }
+    .nav-cta {
+      padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 600;
+      background: var(--text); color: #000; transition: opacity 0.15s;
+    }
+    .nav-cta:hover { opacity: 0.88; }
+
+    main { position: relative; z-index: 1; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+    /* HERO */
+    .hero {
+      padding: 86px 0 64px;
+      text-align: center;
+      display: flex; flex-direction: column; align-items: center;
+    }
+    .hero-icon {
+      width: 96px; height: 96px; border-radius: 22px; margin-bottom: 22px;
+      box-shadow: 0 0 0 1px var(--border), 0 24px 64px rgba(59, 130, 246, 0.25);
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 13px; border-radius: 999px;
+      background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+      font-size: 12px; color: var(--muted); margin-bottom: 20px;
+    }
+    .pill-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--ok); }
+    h1 {
+      font-size: clamp(36px, 6vw, 62px);
+      font-weight: 800; letter-spacing: -0.035em; line-height: 1.06;
+      max-width: 820px; margin-bottom: 18px;
+      background: linear-gradient(180deg, #FFFFFF 40%, #9CA3AF 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .hero-sub {
+      font-size: clamp(15.5px, 2vw, 18.5px);
+      color: var(--muted); max-width: 680px; margin-bottom: 34px;
+    }
+    .hero-actions {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 18px;
+    }
+    .btn {
+      display: inline-flex; align-items: center; gap: 9px;
+      padding: 12px 22px; border-radius: 10px; font-size: 14px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      transition: transform 0.15s, border-color 0.15s, background 0.15s;
+    }
+    .btn:hover { transform: translateY(-1px); background: var(--card-hover); border-color: rgba(255,255,255,0.22); }
+    .btn-primary {
+      background: linear-gradient(135deg, #2563EB, #0EA5E9);
+      border-color: transparent; color: #FFFFFF;
+      box-shadow: 0 10px 30px rgba(37, 99, 235, 0.35);
+    }
+    .btn-primary:hover { background: linear-gradient(135deg, #3B82F6, #38BDF8); border-color: transparent; }
+    .hero-meta { font-size: 12.5px; color: var(--muted); }
+
+    /* SECTIONS */
+    section { padding: 56px 0; }
+    .sec-head { margin-bottom: 30px; }
+    .sec-eyebrow {
+      font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em;
+      color: var(--sky); margin-bottom: 8px;
+    }
+    .sec-title { font-size: clamp(24px, 3.6vw, 34px); font-weight: 750; letter-spacing: -0.025em; margin-bottom: 8px; }
+    .sec-desc { color: var(--muted); max-width: 640px; font-size: 15px; }
+
+    /* FEATURE GRID */
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 22px; transition: border-color 0.15s, background 0.15s;
+    }
+    .card:hover { border-color: rgba(255,255,255,0.18); background: var(--card-hover); }
+    .card-ico {
+      width: 36px; height: 36px; border-radius: 9px; margin-bottom: 14px;
+      background: rgba(56, 189, 248, 0.10); border: 1px solid rgba(56, 189, 248, 0.24);
+      display: inline-flex; align-items: center; justify-content: center; font-size: 17px;
+    }
+    .card h3 { font-size: 15.5px; font-weight: 700; margin-bottom: 7px; letter-spacing: -0.01em; }
+    .card p { font-size: 13.5px; color: var(--muted); }
+
+    /* SESSION ARCHITECTURE */
+    .split {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 20px; align-items: stretch;
+    }
+    .code-box {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 22px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 12.8px; line-height: 1.75; color: #D4D4DC; overflow-x: auto;
+    }
+    .c-dim { color: #6B7280; }
+    .c-hi { color: var(--sky); font-weight: 600; }
+    .c-ok { color: var(--ok); }
+
+    /* DOWNLOADS */
+    .dl-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px;
+    }
+    .dl-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 22px; display: flex; flex-direction: column; justify-content: space-between; gap: 16px;
+    }
+    .dl-card h3 { font-size: 16px; margin-bottom: 4px; }
+    .dl-card p { font-size: 13px; color: var(--muted); }
+    .dl-tag {
+      display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px;
+      border-radius: 999px; background: rgba(59,130,246,0.16); color: #93C5FD; margin-bottom: 10px;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 36px 24px 48px; text-align: center;
+      color: var(--muted); font-size: 13px;
+    }
+    footer a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+    @media (max-width: 680px) {
+      .nav-links { display: none; }
+      .hero { padding-top: 56px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="glow-bg"></div>
+  <nav>
+    <div class="nav-in">
+      <a href="#" class="brand">
+        <img src="icon_512.png" alt="BagBridge" />
+        <span>BagBridge</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#sessions">Portable Sessions</a>
+        <a href="#download">Download</a>
+        <a href="#opensource">Open Source</a>
+      </div>
+      <a class="nav-cta" id="nav-repo-link" href="https://github.com/EmilianoBarbieri/BagBridge">GitHub Repo</a>
+    </div>
+  </nav>
+
+  <main>
+    <div class="wrap">
+      <header class="hero">
+        <img class="hero-icon" src="icon_512.png" alt="BagBridge Logo" />
+        <div class="pill">
+          <span class="pill-dot"></span>
+          <span>By a photographer, for photographers · v2.22.0 · MIT License</span>
+        </div>
+        <h1>RAW Development Without Catalogs or Subscriptions.</h1>
+        <p class="hero-sub">
+          Built by a photographer, for photographers: a native, non-destructive GPU RAW studio with Full-Resolution previews,
+          offline AI masking, USB PTP Live View tethering, guided perspective, and portable folder-based sessions.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" id="hero-releases-btn" href="https://github.com/EmilianoBarbieri/BagBridge/releases">Download for Mac ARM (Most Stable)</a>
+          <a class="btn" id="hero-source-btn" href="https://github.com/EmilianoBarbieri/BagBridge">View Source on GitHub</a>
+        </div>
+        <div class="hero-meta">Most stable on macOS Apple Silicon · Mac Intel &amp; Windows 11 in early development · Strictly Sidecar-Only</div>
+      </header>
+
+      <section id="features">
+        <div class="sec-head">
+          <div class="sec-eyebrow">Built for Photographers &amp; Retouchers</div>
+          <h2 class="sec-title">Complete Studio Pipeline in One Lightweight App</h2>
+          <p class="sec-desc">Designed to run smoothly across Apple Silicon Macs, Intel Mac Pros (WebGL 1.0), and Windows 11 workstations.</p>
+        </div>
+
+        <div class="grid">
+          <div class="card">
+            <div class="card-ico">⚡</div>
+            <h3>True Full-Resolution RAW Demosaic</h3>
+            <p>Native Apple CoreImage (<code>BagBridgeRaw</code>) on macOS and LibRaw AHD on Windows generate true 1:1 sensor previews in background — never low-res embedded thumbnails.</p>
+          </div>
+          <div class="card">
+            <div class="card-ico">🧠</div>
+            <h3>100% Offline AI Masking</h3>
+            <p>One-click Subject, Background, Sky, and Find Object AI (box &amp; click) powered by permissive MIT/Apache-2.0 ONNX models (BiRefNet FP32, Meta SAM ViT-B, SkySeg) + Auto-Refine.</p>
+          </div>
+          <div class="card">
+            <div class="card-ico">📷</div>
+            <h3>Native USB PTP Tethering &amp; Live View</h3>
+            <p>Direct USB camera capture &amp; MJPEG Live View (Sony, Nikon, Canon, Fujifilm) with live Histogram/EV meter, remote settings, Overlay Reference, <code>Cmd/Ctrl+K</code> shutter, and Next Capture Adjustments.</p>
+          </div>
+          <div class="card">
+            <div class="card-ico">📐</div>
+            <h3>Guided &amp; Auto Perspective</h3>
+            <p>Draw 2–4 perspective guides with a live 4&times; precision loupe or click Auto / Level / Vertical / Full for Sobel-Hough rectification with automatic black-border cropping.</p>
+          </div>
+          <div class="card">
+            <div class="card-ico">🎨</div>
+            <h3>Pro Color, Free Curves &amp; Fine Grain</h3>
+            <p>Unconstrained Luma/RGB/R/G/B curves, Color Editor wheel, Color Normalize, 6-channel B&amp;W, Skin Tone refinement, 32 Film Simulations, <code>.cube</code> 3D LUTs, and 3-octave optical grain with Seed.</p>
+          </div>
+          <div class="card">
+            <div class="card-ico">🎞️</div>
+            <h3>Color-Managed 8/16-Bit Round-Trip</h3>
+            <p>Export recipes &amp; external editor round-trips in 8/16-bit TIFF, PSD, and PSB with CC0 sRGB, Adobe RGB (1998), and Display P3 profiles, plus real-time RGB Parade, Waveform, and Vectorscope.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="sessions">
+        <div class="sec-head">
+          <div class="sec-eyebrow">Folder-Based Portability</div>
+          <h2 class="sec-title">Move Any Shoot Folder Between Computers Instantly</h2>
+          <p class="sec-desc">No fragile catalog databases. BagBridge stores every edit, mask, and preview inside a portable subfolder right alongside your photos.</p>
+        </div>
+
+        <div class="split">
+          <div class="code-box"><span class="c-hi">Studio_Shoot_2026/</span>
+├── DSC00260.ARW                   <span class="c-ok"># Original RAW (read-only)</span>
+├── DSC00260.xmp                   <span class="c-dim"># Portable XMP ratings &amp; labels</span>
+└── <span class="c-hi">BagBridge/</span>
+    ├── <span class="c-hi">Settings/</span>
+    │   └── DSC00260.ARW.bagdev.json  <span class="c-dim"># Edits, curves, layers, guides</span>
+    ├── <span class="c-hi">Masks/</span>
+    │   └── DSC00260.ARW_lyr1.png     <span class="c-dim"># Portable PNG layer masks</span>
+    └── <span class="c-hi">Cache/</span>
+        ├── Proxies/               <span class="c-dim"># Full-Res 1:1 RAW proxies</span>
+        └── Thumbs/                <span class="c-dim"># Rendered edited library thumbs</span></div>
+
+          <div class="card" style="display:flex;flex-direction:column;justify-content:center;gap:14px;">
+            <h3>Cross-Computer Ready Out of the Box</h3>
+            <p>When you open a shoot folder on another Mac or Windows PC, BagBridge reads <code>BagBridge/Settings/</code> first, displays your rendered edits immediately in the Library grid, and loads every adjustment layer, mask, curve, and perspective guide identically.</p>
+            <p>Even if you transfer only the RAWs + <code>BagBridge/Settings/</code> + <code>BagBridge/Masks/</code> (skipping <code>Cache/</code> to save bandwidth), BagBridge automatically re-renders edited thumbnails on the GPU in the background.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="download">
+        <div class="sec-head">
+          <div class="sec-eyebrow">Downloads · v2.22.0</div>
+          <h2 class="sec-title">Choose Your Platform</h2>
+          <p class="sec-desc">macOS Apple Silicon is currently the most stable and actively tested build. macOS Intel and Windows 11 are earlier in development.</p>
+        </div>
+
+        <div class="dl-grid">
+          <div class="dl-card" style="border-color:rgba(16,185,129,0.45);">
+            <div>
+              <span class="dl-tag" style="background:rgba(16,185,129,0.16);color:#6EE7B7;">Most Stable · macOS Apple Silicon</span>
+              <h3>Mac ARM64 (Recommended)</h3>
+              <p>Primary development and daily tested platform. Self-contained <code>.dmg</code> bundle with native <code>BagBridgeRaw</code>, <code>BagBridgeTether</code>, <code>BagBridgeAI</code>, and bundled ONNX models.</p>
+            </div>
+            <a class="btn btn-primary dl-rel-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases">Download ARM64 DMG</a>
+          </div>
+
+          <div class="dl-card">
+            <div>
+              <span class="dl-tag" style="background:rgba(245,158,11,0.16);color:#FCD34D;">Early Beta · macOS Intel x86_64</span>
+              <h3>Mac Intel</h3>
+              <p>Earlier in development and less extensively tested than Apple Silicon. Built for macOS 12+ and WebGL 1.0 workstations (including classic Mac Pro GPUs) with zero pip dependencies.</p>
+            </div>
+            <a class="btn dl-rel-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases">Download Intel Early Beta DMG</a>
+          </div>
+
+          <div class="dl-card">
+            <div>
+              <span class="dl-tag" style="background:rgba(245,158,11,0.16);color:#FCD34D;">Early / Experimental · Windows 11</span>
+              <h3>Windows 11</h3>
+              <p>Still in early development and not yet broadly tested (DirectML GPU AI + LibRaw full AHD). Source code is synced and runnable via Python; standalone installer coming later.</p>
+            </div>
+            <a class="btn" href="https://github.com/EmilianoBarbieri/BagBridge#running-from-source">Early Dev · Run from Source</a>
+          </div>
+        </div>
+      </section>
+
+      <section id="opensource">
+        <div class="card" style="padding:28px;">
+          <div class="sec-eyebrow">100% Open Source · MIT / Apache-2.0 / CC0</div>
+          <h2 class="sec-title" style="margin-bottom:10px;">Transparent, Auditable, Free Forever</h2>
+          <p class="sec-desc" style="max-width:none;margin-bottom:18px;">
+            BagBridge's codebase is licensed under MIT. Its bundled color profiles (sRGB, Adobe RGB 1998 compatible, Display P3) are generated mathematically in CC0 Public Domain, and all offline AI weights use commercially permissive MIT and Apache-2.0 licenses.
+          </p>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;">
+            <a class="btn" id="lic-link" href="https://github.com/EmilianoBarbieri/BagBridge/blob/main/OPEN_SOURCE_LICENSES.md">License Audit</a>
+            <a class="btn" id="contrib-link" href="https://github.com/EmilianoBarbieri/BagBridge/blob/main/CONTRIBUTING.md">Contributing Guide</a>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <p>BagBridge v2.22.0 · By a photographer, for photographers · MIT License · Created by Emiliano Barbieri · <a id="footer-repo" href="https://github.com/EmilianoBarbieri/BagBridge">GitHub Repository</a></p>
+  </footer>
+
+  <script>
+    // Automatically resolve GitHub repository & Releases URLs when hosted on GitHub Pages (<user>.github.io/<repo>/)
+    (function () {
+      const host = window.location.hostname || "";
+      if (host.endsWith(".github.io")) {
+        const user = host.split(".")[0];
+        const segs = window.location.pathname.split("/").filter(Boolean);
+        const repo = segs[0] || "BagBridge";
+        const repoUrl = `https://github.com/${user}/${repo}`;
+        const relUrl = `${repoUrl}/releases`;
+        const setHref = (id, url) => { const el = document.getElementById(id); if (el) el.href = url; };
+        setHref("nav-repo-link", repoUrl);
+        setHref("hero-source-btn", repoUrl);
+        setHref("hero-releases-btn", relUrl);
+        setHref("footer-repo", repoUrl);
+        setHref("lic-link", `${repoUrl}/blob/main/OPEN_SOURCE_LICENSES.md`);
+        setHref("contrib-link", `${repoUrl}/blob/main/CONTRIBUTING.md`);
+        document.querySelectorAll(".dl-rel-link").forEach((a) => { a.href = relUrl; });
+      }
+    })();
+  </script>
+</body>
+</html>
