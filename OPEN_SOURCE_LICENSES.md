@@ -17,3 +17,6 @@ Questo documento certifica la licenza open-source di **tutti i componenti** incl
 
 ## Nota tecnica per la pubblicazione su GitHub
 - **File > 100 MB**: GitHub non permette file singoli oltre `100 MB` nei commit Git. I modelli `.onnx` (`birefnet.onnx`, `sam_encoder.onnx`, `skyseg.onnx`) e gli installer `.dmg` / `.exe` vanno esclusi via `.gitignore` e caricati comodamente come asset nelle **GitHub Releases** (che supportano fino a `2 GB` per file), insieme a uno script `download_models.py` per chi compila dai sorgenti!
+
+### Bundled Python Runtime (macOS DMG)
+- **CPython 3.11 (`astral-sh/python-build-standalone`)**: **PSF License Version 2.0** (100% open source, commercially permissive) — bundled inside `BagBridge.app/Contents/Resources/python/` so macOS users need zero Python, Homebrew, or Xcode Command Line Tools installed.

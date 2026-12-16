@@ -6,26 +6,98 @@
 @property (strong, nonatomic) WKWebView *webView;
 @property (strong, nonatomic) NSTask *serverTask;
 @property (strong, nonatomic) NSPipe *stdoutPipe;
+@property (strong, nonatomic) NSPipe *stderrPipe;
+@property (strong, nonatomic) NSMutableString *stderrLog;
 @property (copy, nonatomic) NSString *appTitle;
 @property (copy, nonatomic) NSString *serverURL;
 @property (assign, nonatomic) BOOL loaded;
+@property (assign, nonatomic) BOOL usingBundledPython;
 @end
 
 @implementation AppDelegate
 
+- (BOOL)isWorkingPythonBinary:(NSString *)path {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (!path.length || ![fm isExecutableFileAtPath:path]) {
+        return NO;
+    }
+    // Quick sanity check so we NEVER launch an empty Apple xcode-select shim on fresh Macs!
+    NSTask *probe = [[NSTask alloc] init];
+    probe.executableURL = [NSURL fileURLWithPath:path];
+    probe.arguments = @[@"-c", @"import sys; print(sys.version_info[0])"];
+    NSPipe *outP = [NSPipe pipe];
+    probe.standardOutput = outP;
+    probe.standardError = [NSPipe pipe];
+    NSError *err = nil;
+    if (![probe launchAndReturnError:&err]) {
+        return NO;
+    }
+    [probe waitUntilExit];
+    if (probe.terminationStatus != 0) {
+        return NO;
+    }
+    NSData *d = [[outP fileHandleForReading] readDataToEndOfFile];
+    NSString *s = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+    return [[s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] isEqualToString:@"3"];
+}
+
 - (NSString *)findPythonBinary {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *resPath = [[NSBundle mainBundle] resourcePath];
+
+    // 1. FIRST PRIORITY: self-contained bundled Python runtime inside .app/Contents/Resources/python/
+    NSArray<NSString *> *bundledCandidates = @[
+        [resPath stringByAppendingPathComponent:@"python/bin/python3.11"],
+        [resPath stringByAppendingPathComponent:@"python/bin/python3"]
+    ];
+    for (NSString *bp in bundledCandidates) {
+        if ([fm isExecutableFileAtPath:bp]) {
+            self.usingBundledPython = YES;
+            return bp;
+        }
+    }
+
+    // 2. FALLBACK (dev / external runtimes): probe real Python 3 installations, rejecting Xcode stubs
+    self.usingBundledPython = NO;
     NSArray<NSString *> *candidates = @[
         @"/opt/homebrew/bin/python3",
+        @"/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
         @"/usr/local/bin/python3",
         @"/usr/bin/python3"
     ];
-    NSFileManager *fm = [NSFileManager defaultManager];
     for (NSString *path in candidates) {
-        if ([fm isExecutableFileAtPath:path]) {
+        if ([self isWorkingPythonBinary:path]) {
             return path;
         }
     }
-    return @"/usr/bin/python3";
+    return nil;
+}
+
+- (NSString *)escapeHTML:(NSString *)raw {
+    if (!raw) return @"";
+    NSString *s = [raw stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"];
+    s = [s stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
+    s = [s stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"];
+    return s;
+}
+
+- (void)showStartupError:(NSString *)title detail:(NSString *)detail {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSString *html = [NSString stringWithFormat:
+            @"<!doctype html><html><body style='margin:0;min-height:100vh;background:#000000;color:#F4F4F5;"
+             "font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;"
+             "justify-content:center;padding:32px;box-sizing:border-box;'>"
+             "<div style='max-width:620px;width:100%%;background:#0C0C0F;border:1px solid rgba(255,255,255,0.12);"
+             "border-radius:12px;padding:24px;'>"
+             "<div style='font-size:17px;font-weight:700;margin-bottom:8px;color:#F87171;'>%@</div>"
+             "<pre style='margin:12px 0 0;padding:12px;background:#050507;border:1px solid rgba(255,255,255,0.08);"
+             "border-radius:8px;font-size:11.5px;line-height:1.5;color:#D4D4D8;white-space:pre-wrap;"
+             "word-break:break-word;max-height:300px;overflow:auto;'>%@</pre>"
+             "</div></body></html>",
+            [self escapeHTML:title],
+            [self escapeHTML:detail]];
+        [self.webView loadHTMLString:html baseURL:nil];
+    });
 }
 
 - (void)setupMainMenu {
@@ -35,56 +107,56 @@
     NSMenuItem *appMenuItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:appMenuItem];
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:self.appTitle];
-    [appMenu addItemWithTitle:[NSString stringWithFormat:@"Informazioni su %@", self.appTitle]
+    [appMenu addItemWithTitle:[NSString stringWithFormat:@"About %@", self.appTitle]
                        action:@selector(orderFrontStandardAboutPanel:)
                 keyEquivalent:@""];
     [appMenu addItem:[NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle:[NSString stringWithFormat:@"Nascondi %@", self.appTitle]
+    [appMenu addItemWithTitle:[NSString stringWithFormat:@"Hide %@", self.appTitle]
                        action:@selector(hide:)
                 keyEquivalent:@"h"];
     [appMenu addItem:[NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle:[NSString stringWithFormat:@"Esci da %@", self.appTitle]
+    [appMenu addItemWithTitle:[NSString stringWithFormat:@"Quit %@", self.appTitle]
                        action:@selector(terminate:)
                 keyEquivalent:@"q"];
     [appMenuItem setSubmenu:appMenu];
 
-    // Modifica Menu (indispensabile per Copia/Incolla/Seleziona tutto in WKWebView!)
+    // Edit Menu (essential for Copy/Paste/Select All inside WKWebView)
     NSMenuItem *editMenuItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:editMenuItem];
-    NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Modifica"];
-    [editMenu addItemWithTitle:@"Annulla" action:@selector(undo:) keyEquivalent:@"z"];
-    NSMenuItem *redoItem = [editMenu addItemWithTitle:@"Ripeti" action:@selector(redo:) keyEquivalent:@"Z"];
+    NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [editMenu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    NSMenuItem *redoItem = [editMenu addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
     redoItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     [editMenu addItem:[NSMenuItem separatorItem]];
-    [editMenu addItemWithTitle:@"Taglia" action:@selector(cut:) keyEquivalent:@"x"];
-    [editMenu addItemWithTitle:@"Copia" action:@selector(copy:) keyEquivalent:@"c"];
-    [editMenu addItemWithTitle:@"Incolla" action:@selector(paste:) keyEquivalent:@"v"];
-    [editMenu addItemWithTitle:@"Seleziona tutto" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     [editMenuItem setSubmenu:editMenu];
 
-    // Vista Menu
+    // View Menu
     NSMenuItem *viewMenuItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:viewMenuItem];
-    NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"Vista"];
-    [viewMenu addItemWithTitle:@"Ricarica" action:@selector(reloadWebView:) keyEquivalent:@"r"];
+    NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+    [viewMenu addItemWithTitle:@"Reload" action:@selector(reloadWebView:) keyEquivalent:@"r"];
     [viewMenuItem setSubmenu:viewMenu];
 
-    // Fotocamera Menu (Scatto remoto Cmd+K e Live View Cmd+L ovunque nell'app!)
+    // Camera Menu (Remote Shutter Cmd+K & Live View Cmd+L anywhere in the app)
     NSMenuItem *camMenuItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:camMenuItem];
-    NSMenu *camMenu = [[NSMenu alloc] initWithTitle:@"Fotocamera"];
-    [camMenu addItemWithTitle:@"Scatta foto" action:@selector(triggerRemoteCapture:) keyEquivalent:@"k"];
-    [camMenu addItemWithTitle:@"Avvia / Interrompi Live View" action:@selector(toggleRemoteLiveView:) keyEquivalent:@"l"];
+    NSMenu *camMenu = [[NSMenu alloc] initWithTitle:@"Camera"];
+    [camMenu addItemWithTitle:@"Capture Shot" action:@selector(triggerRemoteCapture:) keyEquivalent:@"k"];
+    [camMenu addItemWithTitle:@"Start / Stop Live View" action:@selector(toggleRemoteLiveView:) keyEquivalent:@"l"];
     [camMenuItem setSubmenu:camMenu];
 
-    // Finestra Menu
+    // Window Menu
     NSMenuItem *winMenuItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:winMenuItem];
-    NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"Finestra"];
-    [winMenu addItemWithTitle:@"Contrai" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
-    [winMenu addItemWithTitle:@"Ridimensiona" action:@selector(performZoom:) keyEquivalent:@""];
+    NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"Window"];
+    [winMenu addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [winMenu addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
     [winMenu addItem:[NSMenuItem separatorItem]];
-    [winMenu addItemWithTitle:@"Chiudi finestra" action:@selector(performClose:) keyEquivalent:@"w"];
+    [winMenu addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
     [winMenuItem setSubmenu:winMenu];
 
     [NSApp setMainMenu:mainMenu];
@@ -109,21 +181,62 @@
     NSString *scriptPath = [resPath stringByAppendingPathComponent:@"app/app.py"];
     NSString *pythonPath = [self findPythonBinary];
 
+    if (!pythonPath) {
+        [self showStartupError:[NSString stringWithFormat:@"%@ — Python Runtime Not Found", self.appTitle]
+                        detail:@"No working Python 3 runtime was found on this Mac.\n\n"
+                               "Please download the latest self-contained BagBridge DMG (which bundles Python 3.11), "
+                               "or install Python 3 from python.org / Xcode Command Line Tools (xcode-select --install)."];
+        return;
+    }
+
+    self.stderrLog = [NSMutableString string];
     self.serverTask = [[NSTask alloc] init];
     self.serverTask.executableURL = [NSURL fileURLWithPath:pythonPath];
-    self.serverTask.arguments = @[scriptPath, @"--no-open", @"--port", @"0"];
 
     NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:[[NSProcessInfo processInfo] environment]];
     env[@"APP_BUNDLE_MODE"] = @"1";
     env[@"PYTHONUNBUFFERED"] = @"1";
+    env[@"PYTHONDONTWRITEBYTECODE"] = @"1";
+
+    if (self.usingBundledPython) {
+        NSString *pyHome = [resPath stringByAppendingPathComponent:@"python"];
+        env[@"PYTHONHOME"] = pyHome;
+        env[@"PYTHONNOUSERSITE"] = @"1";
+        [env removeObjectForKey:@"PYTHONPATH"];
+        self.serverTask.arguments = @[@"-s", scriptPath, @"--no-open", @"--port", @"0"];
+    } else {
+        self.serverTask.arguments = @[scriptPath, @"--no-open", @"--port", @"0"];
+    }
     self.serverTask.environment = env;
 
     self.stdoutPipe = [NSPipe pipe];
+    self.stderrPipe = [NSPipe pipe];
     self.serverTask.standardOutput = self.stdoutPipe;
-    self.serverTask.standardError = [NSPipe pipe];
+    self.serverTask.standardError = self.stderrPipe;
+
+    __weak typeof(self) weakSelf = self;
+
+    NSFileHandle *errHandle = [self.stderrPipe fileHandleForReading];
+    errHandle.readabilityHandler = ^(NSFileHandle *handle) {
+        NSData *data = [handle availableData];
+        if (data.length == 0) {
+            handle.readabilityHandler = nil;
+            return;
+        }
+        NSString *chunk = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (chunk.length > 0) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (strongSelf) {
+                @synchronized(strongSelf.stderrLog) {
+                    if (strongSelf.stderrLog.length < 8192) {
+                        [strongSelf.stderrLog appendString:chunk];
+                    }
+                }
+            }
+        }
+    };
 
     NSFileHandle *readHandle = [self.stdoutPipe fileHandleForReading];
-    __weak typeof(self) weakSelf = self;
     readHandle.readabilityHandler = ^(NSFileHandle *handle) {
         NSData *data = [handle availableData];
         if (data.length == 0) {
@@ -149,14 +262,28 @@
         }
     };
 
+    self.serverTask.terminationHandler = ^(NSTask *task) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!strongSelf.loaded) {
+                NSString *errCopy = @"";
+                @synchronized(strongSelf.stderrLog) {
+                    errCopy = [strongSelf.stderrLog copy];
+                }
+                if (errCopy.length == 0) {
+                    errCopy = [NSString stringWithFormat:@"Backend exited with code %d before starting.", task.terminationStatus];
+                }
+                [strongSelf showStartupError:[NSString stringWithFormat:@"%@ — Startup Error", strongSelf.appTitle]
+                                      detail:[NSString stringWithFormat:@"Python: %@\nExit code: %d\n\n%@", pythonPath, task.terminationStatus, errCopy]];
+            }
+        });
+    };
+
     NSError *err = nil;
     if (![self.serverTask launchAndReturnError:&err]) {
-        NSString *msg = [NSString stringWithFormat:@"Impossibile avviare il motore Python interno:\n%@", err.localizedDescription];
-        NSAlert *alert = [[NSAlert alloc] init];
-        alert.messageText = self.appTitle;
-        alert.informativeText = msg;
-        [alert runModal];
-        [NSApp terminate:nil];
+        [self showStartupError:[NSString stringWithFormat:@"%@ — Failed to Start Backend", self.appTitle]
+                        detail:[NSString stringWithFormat:@"Could not launch %@:\n%@", pythonPath, err.localizedDescription ?: @"Unknown error"]];
     }
 }
 
@@ -193,12 +320,13 @@
     self.webView.navigationDelegate = self;
     [self.webView setValue:@NO forKey:@"drawsBackground"];
 
-    // Splash minimale immediata mentre Python avvia (~150ms)
+    // Minimal Full-Black OLED splash while bundled Python boots (~150ms)
     NSString *splash = [NSString stringWithFormat:
-        @"<!doctype html><html><body style='margin:0;height:100vh;background:#141416;color:#E4E4E7;"
-         "font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;"
-         "flex-direction:column;gap:10px;'><div style='font-size:17px;font-weight:600;'>%@</div>"
-         "<div style='font-size:12px;color:#8E8E93;'>Avvio in corso…</div></body></html>",
+        @"<!doctype html><html><body style='margin:0;height:100vh;background:#000000;color:#F4F4F5;"
+         "font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;"
+         "justify-content:center;flex-direction:column;gap:10px;'>"
+         "<div style='font-size:18px;font-weight:700;letter-spacing:-0.02em;'>%@</div>"
+         "<div style='font-size:12px;color:#71717A;'>Starting…</div></body></html>",
         self.appTitle];
     [self.webView loadHTMLString:splash baseURL:nil];
 
@@ -209,7 +337,7 @@
     [self startPythonServer];
 }
 
-// Apri window.open() (es. "Anteprima" nel Web Designer) nel browser reale del Mac
+// Open window.open() links in default macOS browser
 - (WKWebView *)webView:(WKWebView *)webView
 createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
    forNavigationAction:(WKNavigationAction *)navigationAction
@@ -240,7 +368,7 @@ completionHandler:(void (^)(BOOL result))completionHandler {
     alert.messageText = self.appTitle;
     alert.informativeText = message ?: @"";
     [alert addButtonWithTitle:@"OK"];
-    [alert addButtonWithTitle:@"Annulla"];
+    [alert addButtonWithTitle:@"Cancel"];
     NSModalResponse resp = [alert runModal];
     completionHandler(resp == NSAlertFirstButtonReturn);
 }
@@ -254,7 +382,7 @@ completionHandler:(void (^)(NSString *result))completionHandler {
     alert.messageText = self.appTitle;
     alert.informativeText = prompt ?: @"";
     [alert addButtonWithTitle:@"OK"];
-    [alert addButtonWithTitle:@"Annulla"];
+    [alert addButtonWithTitle:@"Cancel"];
     NSTextField *input = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 320, 24)];
     input.stringValue = defaultText ?: @"";
     alert.accessoryView = input;

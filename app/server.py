@@ -90,7 +90,7 @@ from metadata_engine import (
 from pro_formats import discover_external_editors, open_file_in_external_editor
 from tether_engine import TETHER
 
-APP_VERSION = "2.22.0"
+APP_VERSION = "2.22.1"
 _META_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bb_meta")
 APP_DIR = Path(__file__).resolve().parent
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):

@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 APP_SRC = ROOT / "app"
 NATIVE_SRC = APP_SRC / "native"
 DIST_DIR = ROOT / "dist"
-VERSION = "2.22.0"
+VERSION = "2.22.1"
 
 
 def run(cmd: list[str]) -> None:
