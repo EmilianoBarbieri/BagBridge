@@ -2562,6 +2562,55 @@
         if ($("#dev-lr-feather")) { $("#dev-lr-feather").value = String(lr.feather ?? 18); $("#dev-lr-feather-v").textContent = String(Math.round(lr.feather ?? 18)); }
       }
     }
+    renderTetherLayersMirror();
+  }
+
+  function renderTetherLayersMirror() {
+    const tbox = $("#tether-layers-list");
+    if (!tbox) return;
+    tbox.innerHTML = "";
+    const layers = dev.settings?.layers || [];
+    layers.forEach((lyr) => {
+      const row = document.createElement("div");
+      row.className = "tether-layer-row" + (dev.activeLayerId === lyr.id ? " active" : "");
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = lyr.visible !== false;
+      chk.title = "Show/Hide layer";
+      chk.onclick = (e) => {
+        e.stopPropagation();
+        lyr.visible = chk.checked;
+        renderLayersPanel();
+        scheduleRender(true);
+        scheduleSidecarSave();
+        pushHistory(`${lyr.visible ? "Show" : "Hide"} ${lyr.name}`);
+      };
+      const nameEl = document.createElement("span");
+      nameEl.className = "tether-layer-name";
+      nameEl.textContent = lyr.name || "Layer";
+      const opEl = document.createElement("span");
+      opEl.className = "tether-layer-op";
+      opEl.textContent = `${Math.round(lyr.opacity ?? 100)}%`;
+      row.append(chk, nameEl, opEl);
+      row.onclick = () => {
+        dev.activeLayerId = lyr.id;
+        renderLayersPanel();
+        syncControlsFromSettings();
+        if (dev.showMaskOverlay) scheduleRender(false);
+      };
+      tbox.appendChild(row);
+    });
+    const bgRow = document.createElement("div");
+    bgRow.className = "tether-layer-row" + (!dev.activeLayerId ? " active" : "");
+    bgRow.innerHTML = `<span class="dev-layer-dot"></span><span class="tether-layer-name">Background (Global)</span><span class="tether-layer-op">100%</span>`;
+    bgRow.onclick = () => {
+      dev.activeLayerId = null;
+      setMaskTool("none");
+      renderLayersPanel();
+      syncControlsFromSettings();
+      if (dev.showMaskOverlay) scheduleRender(false);
+    };
+    tbox.appendChild(bgRow);
   }
 
   // ============================================================================
@@ -6978,6 +7027,7 @@
       const sel = (window.BagBridgeAPI?.getSelectedItems?.() || []).find((it) => !it.isDir && (it.kind === "image" || it.kind === "raw" || it.kind === "hdr"));
       if (sel && !dev.tetherLiveView) showTetherImage(sel.path, sel.name, true);
       else if (dev.currentPath && !dev.tetherCurrentPath && !dev.tetherLiveView) showTetherImage(dev.currentPath, dev.currentName, true);
+      renderTetherLayersMirror();
       requestAnimationFrame(() => { applyTetherZoomUi(); drawTetherGrid(); updateTetherAnalysis(); });
     }
   }
@@ -6988,15 +7038,36 @@
   function bindDevelopEvents() {
     $$(".ws-tab").forEach((btn) => btn.addEventListener("click", () => switchWorkspace(btn.dataset.ws)));
 
-    // Categorie pannello Sviluppo (filtra sia colonna destra che seconda colonna sinistra; le flottanti restano sempre visibili)
+    // Categorie pannello Sviluppo: Scopes (#1) + Layers & Masks (#2) restano sempre visibili
+    // in ogni scheda categoria (pur restando 100% spostabili/riordinabili liberamente!)
     $$(".dev-cat-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         const cat = btn.dataset.dcat;
         $$(".dev-cat-tab").forEach((b) => b.classList.toggle("active", b === btn));
         $$("#dev-tools-scroll .dev-card, #dev-dock-left-scroll .dev-card").forEach((card) => {
-          card.style.display = (cat === "all" || card.dataset.dsec === cat) ? "" : "none";
+          const alwaysVis = card.dataset.alwaysVisible === "1";
+          card.style.display = (cat === "all" || alwaysVis || card.dataset.dsec === cat) ? "" : "none";
         });
       });
+    });
+
+    // Pulsanti rapidi Pannello Livelli in Tether (sotto Istogramma Esposizione)
+    $("#tether-add-layer-btn")?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const targetPath = dev.tetherCurrentPath || dev.currentPath;
+      if (targetPath && targetPath !== dev.currentPath) {
+        await loadDevelopImage(targetPath, false);
+      }
+      addNewLayer("adjust", false);
+      window.BagBridgeAPI?.showToast?.("New adjustment layer added", 1600);
+    });
+    $("#tether-layers-open-dev")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const targetPath = dev.tetherCurrentPath || dev.currentPath;
+      switchWorkspace("develop");
+      if (targetPath && targetPath !== dev.currentPath) {
+        loadDevelopImage(targetPath, true);
+      }
     });
 
     // Maschere AI Offline (Soggetto, Sfondo, Cielo, Persona, Volto, Clicca Oggetto, Trova Oggetto Riquadro)
@@ -9846,10 +9917,15 @@
   }
 
   // ============================================================================
-  // STRUMENTI RIORGANIZZABILI, FLOTTANTI, AGGANCIABILI A SINISTRA & TAB RIORDINABILI
+  // STRUMENTI RIORGANIZZABILI STILE CAPTURE ONE (SEMPRE ATTIVI VIA GRIP VISIBILE,
+  // FLOTTANTI, AGGANCIO IN POSIZIONE ESATTA CON BARRA CIANO & TAB RIORDINABILI)
   // ============================================================================
+  let devLayoutCtrl = null;
+  let tetherLayoutCtrl = null;
+
   function initReorderableToolCards() {
     const rightContainer = $("#dev-tools-scroll");
+    const toolsPanel = $("#dev-tools-panel");
     const leftDockPanel = $("#dev-dock-left-panel");
     const leftContainer = $("#dev-dock-left-scroll");
     const leftResizer = $("#dev-dock-left-resizer");
@@ -9861,10 +9937,25 @@
     const DOCK_KEY = "bagbridge_dev_card_dock_v215";
     const TAB_KEY = "bagbridge_dev_tab_order_v215";
     const COL_KEY = "bagbridge_dev_card_collapsed";
+    const LEGACY_ID_MAP = {
+      card_0_scopes: "card-scopes",
+      card_1_layers_masks: "card-layers",
+    };
+    const normCardId = (cid) => LEGACY_ID_MAP[cid] || cid;
 
     const allCards = $$(".dev-card", rightContainer);
     const defaultOrder = [];
     const cardMap = new Map();
+
+    // Indicatore visivo di inserimento (barra ciano stile Capture One)
+    const dropIndicator = document.createElement("div");
+    dropIndicator.className = "dev-drop-indicator";
+    const removeDropIndicator = () => {
+      if (dropIndicator.parentElement) dropIndicator.parentElement.removeChild(dropIndicator);
+      leftDockPanel?.classList.remove("dock-drop-active", "dock-preview-open");
+      toolsPanel?.classList.remove("dock-drop-active");
+      updateLeftDockVisibility();
+    };
 
     const updateLeftDockVisibility = () => {
       if (!leftDockPanel || !leftContainer) return;
@@ -9900,6 +9991,9 @@
               x: parseInt(c.style.left, 10) || 180,
               y: parseInt(c.style.top, 10) || 96,
               w: parseInt(c.style.width, 10) || 306,
+              prevSide: c.dataset.prevDockSide || "right",
+              prevNextId: c.dataset.prevNextId || "",
+              prevIdx: Number(c.dataset.prevDockIdx ?? -1),
             };
           } else if (leftContainer && c.parentElement === leftContainer) {
             st[cid] = { mode: "left" };
@@ -9918,6 +10012,19 @@
       } catch (_) {}
     };
 
+    const rememberCurrentSlot = (card) => {
+      if (card.classList.contains("card-floating")) return;
+      const parent = card.parentElement;
+      if (parent !== rightContainer && parent !== leftContainer) return;
+      const side = parent === leftContainer ? "left" : "right";
+      const siblings = Array.from(parent.querySelectorAll(":scope > .dev-card"));
+      const idx = siblings.indexOf(card);
+      const nextEl = idx >= 0 && idx + 1 < siblings.length ? siblings[idx + 1] : null;
+      card.dataset.prevDockSide = side;
+      card.dataset.prevDockIdx = String(idx);
+      card.dataset.prevNextId = nextEl ? (nextEl.dataset.cardId || "") : "";
+    };
+
     const updateCardDockButtons = (card) => {
       const dockBtn = $(".dev-btn-dock-left", card);
       const floatBtn = $(".dev-btn-float-card", card);
@@ -9926,25 +10033,51 @@
       if (dockBtn) {
         dockBtn.classList.toggle("active", isLeft);
         dockBtn.textContent = isLeft ? "◨" : "◧";
-        dockBtn.title = isLeft ? "Riporta nella colonna destra" : "Aggancia alla seconda colonna sinistra (affiancata alla libreria)";
+        dockBtn.title = isLeft ? "Move back to right column" : "Dock to second left column (next to Library)";
       }
       if (floatBtn) {
         floatBtn.classList.toggle("active", isFloat);
         floatBtn.textContent = isFloat ? "↙" : "❐";
-        floatBtn.title = isFloat ? "Riaggancia nella colonna strumenti" : "Rendi pannello flottante (trascinabile e ridimensionabile)";
+        floatBtn.title = isFloat ? "Redock into column (restores previous position)" : "Detach as floating panel (drag handle to drop anywhere)";
       }
     };
 
-    const dockCard = (card, side = "right", persist = true) => {
+    const dockCard = (card, side = "right", persist = true, beforeEl = undefined) => {
       const target = (side === "left" && leftContainer) ? leftContainer : rightContainer;
       card.classList.remove("card-floating");
       card.style.left = ""; card.style.top = ""; card.style.width = ""; card.style.height = ""; card.style.zIndex = "";
       card.style.display = "";
-      target.appendChild(card);
-      card.draggable = dev.reorderMode;
-      // Rispetta il filtro categoria attivo se non siamo su "all"
+
+      if (beforeEl === "restore") {
+        // Ripristina la posizione esatta che il pannello aveva prima di essere scollegato!
+        const prevNextId = card.dataset.prevNextId || "";
+        const prevIdx = Number(card.dataset.prevDockIdx ?? -1);
+        const anchor = prevNextId ? cardMap.get(prevNextId) : null;
+        const siblings = Array.from(target.querySelectorAll(":scope > .dev-card")).filter((c) => c !== card);
+        if (anchor && anchor.parentElement === target && anchor !== card) {
+          target.insertBefore(card, anchor);
+        } else if (prevIdx >= 0 && prevIdx < siblings.length) {
+          target.insertBefore(card, siblings[prevIdx]);
+        } else {
+          // Fallback: rispetta l'ordine predefinito invece di buttarlo in fondo a caso
+          const defPos = defaultOrder.indexOf(card.dataset.cardId);
+          const nextDef = siblings.find((s) => defaultOrder.indexOf(s.dataset.cardId) > defPos);
+          if (nextDef) target.insertBefore(card, nextDef);
+          else target.appendChild(card);
+        }
+      } else if (beforeEl && beforeEl.parentElement === target && beforeEl !== card) {
+        target.insertBefore(card, beforeEl);
+      } else if (beforeEl === null) {
+        target.appendChild(card);
+      } else {
+        target.appendChild(card);
+      }
+
+      card.draggable = false;
+      // Rispetta il filtro categoria attivo se non siamo su "all" (Scopes + Layers restano visibili ovunque!)
       const activeCat = $(".dev-cat-tab.active")?.dataset.dcat || "all";
-      if (activeCat !== "all" && card.dataset.dsec !== activeCat) card.style.display = "none";
+      const alwaysVis = card.dataset.alwaysVisible === "1";
+      if (activeCat !== "all" && !alwaysVis && card.dataset.dsec !== activeCat) card.style.display = "none";
       updateCardDockButtons(card);
       updateLeftDockVisibility();
       if (persist) { saveCardOrder(); saveDockState(); }
@@ -9952,6 +10085,7 @@
 
     const floatCard = (card, x = null, y = null, w = null, persist = true) => {
       if (!floatLayer) return;
+      rememberCurrentSlot(card);
       const rect = card.getBoundingClientRect();
       const fx = x !== null ? x : Math.max(24, Math.min(window.innerWidth - 340, rect.left > 40 ? rect.left - 24 : 260));
       const fy = y !== null ? y : Math.max(64, Math.min(window.innerHeight - 260, rect.top > 56 ? rect.top : 96));
@@ -9970,55 +10104,200 @@
       if (persist) { saveCardOrder(); saveDockState(); }
     };
 
-    const wireFloatingHeaderDrag = (card, head) => {
-      head.addEventListener("mousedown", (e) => {
-        if (!card.classList.contains("card-floating")) return;
-        if (e.target.closest("button, input, select, label")) return;
-        e.preventDefault();
-        card.style.zIndex = String(++dev.floatingZ);
-        const startX = e.clientX, startY = e.clientY;
+    // Calcola colonna bersaglio + card esatta prima della quale inserire (come Capture One!)
+    const computeDropPlacement = (clientX, clientY, draggedCard) => {
+      const browserPanel = $("#dev-browser-panel");
+      const bRect = browserPanel?.getBoundingClientRect();
+      const leftVisible = leftDockPanel && leftDockPanel.style.display !== "none";
+      const leftZoneMin = bRect ? bRect.left : 0;
+      const leftZoneMax = leftVisible
+        ? leftDockPanel.getBoundingClientRect().right + 28
+        : ((bRect ? bRect.right : 180) + 64);
+      const rightZoneMin = toolsPanel ? toolsPanel.getBoundingClientRect().left - 28 : window.innerWidth - 320;
+
+      let side = null;
+      let container = null;
+      if (clientX >= rightZoneMin) {
+        side = "right";
+        container = rightContainer;
+      } else if (leftContainer && clientX >= leftZoneMin && clientX <= leftZoneMax) {
+        side = "left";
+        container = leftContainer;
+      }
+      if (!side || !container) return null;
+
+      const visibleCards = Array.from(container.querySelectorAll(":scope > .dev-card")).filter((c) => {
+        if (c === draggedCard) return false;
+        if (c.style.display === "none") return false;
+        const r = c.getBoundingClientRect();
+        return r.height > 0;
+      });
+
+      let beforeCard = null;
+      for (const c of visibleCards) {
+        const r = c.getBoundingClientRect();
+        const midY = r.top + r.height * 0.5;
+        if (clientY < midY) {
+          beforeCard = c;
+          break;
+        }
+      }
+      return { side, container, beforeCard };
+    };
+
+    const showDropPlacement = (placement) => {
+      if (!placement) {
+        removeDropIndicator();
+        return;
+      }
+      if (placement.side === "left" && leftDockPanel && leftDockPanel.style.display === "none") {
+        leftDockPanel.style.display = "flex";
+        leftDockPanel.classList.add("dock-preview-open");
+      } else if (placement.side !== "left" && leftDockPanel?.classList.contains("dock-preview-open")) {
+        leftDockPanel.classList.remove("dock-preview-open");
+        updateLeftDockVisibility();
+      }
+      leftDockPanel?.classList.toggle("dock-drop-active", placement.side === "left");
+      toolsPanel?.classList.toggle("dock-drop-active", placement.side === "right");
+      if (placement.beforeCard && placement.beforeCard.parentElement === placement.container) {
+        placement.container.insertBefore(dropIndicator, placement.beforeCard);
+      } else {
+        placement.container.appendChild(dropIndicator);
+      }
+    };
+
+    // Motore Drag & Drop Unificato (stile Capture One): funziona SEMPRE sia su pannelli agganciati sia su flottanti!
+    const wireUnifiedCardDrag = (card, head, grip, colBtn) => {
+      const startDragInteraction = (e, immediateFromGrip) => {
+        if (e.button !== 0) return;
+        const isFloat = card.classList.contains("card-floating");
+        if (!immediateFromGrip && e.target.closest("button:not(.dev-card-collapse-btn), input, select, label")) return;
+
+        if (isFloat) card.style.zIndex = String(++dev.floatingZ);
+
+        const startX = e.clientX;
+        const startY = e.clientY;
         const origL = parseInt(card.style.left, 10) || card.getBoundingClientRect().left;
         const origT = parseInt(card.style.top, 10) || card.getBoundingClientRect().top;
-        const toolsPanel = $("#dev-tools-panel");
-        const browserPanel = $("#dev-browser-panel");
+        const titleText = colBtn?.querySelector("span:last-child")?.textContent?.trim() || card.dataset.cardId || "Panel";
+        const DRAG_THRESHOLD = immediateFromGrip ? 3 : 7;
+
+        let dragStarted = false;
+        let ghostEl = null;
+        let lastPlacement = null;
+        let lastEv = e;
+        let scrollRaf = 0;
+
+        const autoScrollTick = () => {
+          if (!dragStarted) { scrollRaf = 0; return; }
+          if (lastPlacement && lastPlacement.container) {
+            const c = lastPlacement.container;
+            const r = c.getBoundingClientRect();
+            const edge = 44;
+            if (lastEv.clientY < r.top + edge) c.scrollTop -= 9;
+            else if (lastEv.clientY > r.bottom - edge) c.scrollTop += 9;
+          }
+          scrollRaf = requestAnimationFrame(autoScrollTick);
+        };
+
+        const beginDrag = (ev) => {
+          dragStarted = true;
+          document.body.classList.add("dev-panel-dragging");
+          if (!isFloat) {
+            card.classList.add("card-dragging-source");
+            ghostEl = document.createElement("div");
+            ghostEl.className = "dev-card-drag-ghost";
+            ghostEl.innerHTML = `<span style="color:#38BDF8;font-size:13px;">⋮⋮</span><span>${titleText.replace(/</g, "&lt;")}</span><span class="ghost-hint">Drop in column or canvas</span>`;
+            document.body.appendChild(ghostEl);
+          }
+          if (!scrollRaf) scrollRaf = requestAnimationFrame(autoScrollTick);
+          updateMove(ev);
+        };
+
+        const updateMove = (ev) => {
+          lastEv = ev;
+          if (isFloat) {
+            const nx = Math.max(8, Math.min(window.innerWidth - 180, origL + (ev.clientX - startX)));
+            const ny = Math.max(44, Math.min(window.innerHeight - 60, origT + (ev.clientY - startY)));
+            card.style.left = `${nx}px`;
+            card.style.top = `${ny}px`;
+          } else if (ghostEl) {
+            ghostEl.style.left = `${Math.max(8, Math.min(window.innerWidth - 230, ev.clientX - 24))}px`;
+            ghostEl.style.top = `${Math.max(44, Math.min(window.innerHeight - 44, ev.clientY - 16))}px`;
+          }
+
+          lastPlacement = computeDropPlacement(ev.clientX, ev.clientY, card);
+          showDropPlacement(lastPlacement);
+
+          if (ghostEl) {
+            const hint = ghostEl.querySelector(".ghost-hint");
+            if (hint) {
+              if (lastPlacement) {
+                hint.textContent = lastPlacement.side === "left" ? "Dock Left" : "Drop Here";
+              } else {
+                hint.textContent = "Float Panel";
+              }
+            }
+          }
+        };
 
         const onMove = (ev) => {
-          const nx = Math.max(8, Math.min(window.innerWidth - 180, origL + (ev.clientX - startX)));
-          const ny = Math.max(44, Math.min(window.innerHeight - 60, origT + (ev.clientY - startY)));
-          card.style.left = `${nx}px`;
-          card.style.top = `${ny}px`;
-          const bRect = browserPanel?.getBoundingClientRect();
-          const leftZoneMax = (leftDockPanel && leftDockPanel.style.display !== "none")
-            ? leftDockPanel.getBoundingClientRect().right + 30
-            : ((bRect ? bRect.right : 180) + 70);
-          const rightZoneMin = toolsPanel ? toolsPanel.getBoundingClientRect().left - 24 : window.innerWidth - 320;
-          const nearLeft = ev.clientX <= leftZoneMax && ev.clientX >= (bRect ? bRect.left : 0);
-          const nearRight = ev.clientX >= rightZoneMin;
-          leftDockPanel?.classList.toggle("dock-drop-active", nearLeft);
-          toolsPanel?.classList.toggle("dock-drop-active", nearRight);
+          if (!dragStarted) {
+            if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < DRAG_THRESHOLD) return;
+            beginDrag(ev);
+            return;
+          }
+          ev.preventDefault();
+          updateMove(ev);
         };
+
         const onUp = (ev) => {
           document.removeEventListener("mousemove", onMove);
           document.removeEventListener("mouseup", onUp);
-          leftDockPanel?.classList.remove("dock-drop-active");
-          toolsPanel?.classList.remove("dock-drop-active");
-          const bRect = browserPanel?.getBoundingClientRect();
-          const leftZoneMax = (leftDockPanel && leftDockPanel.style.display !== "none")
-            ? leftDockPanel.getBoundingClientRect().right + 30
-            : ((bRect ? bRect.right : 180) + 70);
-          const rightZoneMin = toolsPanel ? toolsPanel.getBoundingClientRect().left - 24 : window.innerWidth - 320;
-          if (ev.clientX <= leftZoneMax && ev.clientX >= (bRect ? bRect.left : 0)) {
-            dockCard(card, "left", true);
-            window.BagBridgeAPI?.showToast?.("Pannello agganciato alla colonna sinistra", 1800);
-          } else if (ev.clientX >= rightZoneMin) {
-            dockCard(card, "right", true);
-            window.BagBridgeAPI?.showToast?.("Pannello riagganciato alla colonna destra", 1800);
-          } else {
+          if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
+          document.body.classList.remove("dev-panel-dragging");
+          card.classList.remove("card-dragging-source");
+          if (ghostEl) { ghostEl.remove(); ghostEl = null; }
+          removeDropIndicator();
+
+          if (!dragStarted) return;
+
+          // Sopprime il click sul bottone collapse subito dopo un drag dalla barra titolo
+          card.dataset.justDraggedTs = String(Date.now());
+
+          const placement = computeDropPlacement(ev.clientX, ev.clientY, card);
+          if (placement) {
+            const wasFloat = isFloat;
+            dockCard(card, placement.side, true, placement.beforeCard);
+            if (wasFloat) {
+              window.BagBridgeAPI?.showToast?.(
+                placement.side === "left" ? "Panel docked to left column" : "Panel docked in position",
+                1600
+              );
+            }
+          } else if (isFloat) {
             saveDockState();
+          } else {
+            // Trascinato fuori dalle colonne sul canvas -> stacca come pannello flottante!
+            const fx = Math.max(24, Math.min(window.innerWidth - 330, ev.clientX - 150));
+            const fy = Math.max(54, Math.min(window.innerHeight - 200, ev.clientY - 18));
+            floatCard(card, fx, fy, null, true);
+            window.BagBridgeAPI?.showToast?.("Panel detached (drag back to any slot to dock)", 1800);
           }
         };
+
+        if (immediateFromGrip) e.preventDefault();
         document.addEventListener("mousemove", onMove);
         document.addEventListener("mouseup", onUp);
+      };
+
+      grip.addEventListener("mousedown", (e) => {
+        e.stopPropagation();
+        startDragInteraction(e, true);
+      });
+      head.addEventListener("mousedown", (e) => {
+        if (e.target.closest(".dev-card-drag-grip")) return;
+        startDragInteraction(e, false);
       });
       card.addEventListener("mousedown", () => {
         if (card.classList.contains("card-floating")) card.style.zIndex = String(++dev.floatingZ);
@@ -10036,15 +10315,19 @@
       if (head && titleSpan) {
         const grip = document.createElement("span");
         grip.className = "dev-card-drag-grip";
-        grip.textContent = "⋮⋮";
-        grip.title = "Trascina per spostare questo strumento";
+        grip.title = "Drag to reorder, move between columns, or detach";
+        grip.setAttribute("role", "button");
+        grip.setAttribute("aria-label", "Drag panel");
+        grip.innerHTML = `<svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor" aria-hidden="true"><circle cx="3" cy="2.5" r="1.25"/><circle cx="7" cy="2.5" r="1.25"/><circle cx="3" cy="7" r="1.25"/><circle cx="7" cy="7" r="1.25"/><circle cx="3" cy="11.5" r="1.25"/><circle cx="7" cy="11.5" r="1.25"/></svg>`;
 
         const colBtn = document.createElement("button");
         colBtn.type = "button";
         colBtn.className = "dev-card-collapse-btn";
-        colBtn.title = "Comprimi / Espandi strumento";
+        colBtn.title = "Collapse / Expand tool (or drag to move)";
         colBtn.innerHTML = `<span class="card-chev">▾</span><span>${titleSpan.textContent}</span>`;
         colBtn.onclick = () => {
+          const ts = Number(card.dataset.justDraggedTs || 0);
+          if (Date.now() - ts < 220) return;
           card.classList.toggle("card-collapsed");
           saveCollapsedCards();
         };
@@ -10060,7 +10343,7 @@
         btnLeft.onclick = (ev) => {
           ev.stopPropagation();
           const isLeft = !card.classList.contains("card-floating") && leftContainer && card.parentElement === leftContainer;
-          dockCard(card, isLeft ? "right" : "left", true);
+          dockCard(card, isLeft ? "right" : "left", true, isLeft ? "restore" : null);
         };
         const btnFloat = document.createElement("button");
         btnFloat.type = "button";
@@ -10068,74 +10351,28 @@
         btnFloat.textContent = "❐";
         btnFloat.onclick = (ev) => {
           ev.stopPropagation();
-          if (card.classList.contains("card-floating")) dockCard(card, "right", true);
-          else floatCard(card, null, null, null, true);
+          if (card.classList.contains("card-floating")) {
+            const targetSide = card.dataset.prevDockSide === "left" ? "left" : "right";
+            dockCard(card, targetSide, true, "restore");
+          } else {
+            floatCard(card, null, null, null, true);
+          }
         };
         dockWrap.appendChild(btnLeft);
         dockWrap.appendChild(btnFloat);
         head.appendChild(dockWrap);
         updateCardDockButtons(card);
-        wireFloatingHeaderDrag(card, head);
+        wireUnifiedCardDrag(card, head, grip, colBtn);
       }
 
       card.draggable = false;
-      card.addEventListener("dragstart", (e) => {
-        if (!dev.reorderMode || card.classList.contains("card-floating") || e.target.closest("input, select, button, canvas")) { e.preventDefault(); return; }
-        card.classList.add("card-dragging");
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", "card:" + cid);
-      });
-      card.addEventListener("dragend", () => {
-        card.classList.remove("card-dragging");
-        getAllCards().forEach((c) => c.classList.remove("card-drag-over"));
-      });
-      card.addEventListener("dragover", (e) => {
-        if (!dev.reorderMode || card.classList.contains("card-floating")) return;
-        e.preventDefault();
-        if (!card.classList.contains("card-dragging")) card.classList.add("card-drag-over");
-      });
-      card.addEventListener("dragleave", () => card.classList.remove("card-drag-over"));
-      card.addEventListener("drop", (e) => {
-        if (!dev.reorderMode || card.classList.contains("card-floating")) return;
-        const raw = e.dataTransfer.getData("text/plain") || "";
-        if (!raw.startsWith("card:")) return;
-        e.preventDefault();
-        card.classList.remove("card-drag-over");
-        const srcCard = cardMap.get(raw.slice(5));
-        const targetParent = card.parentElement;
-        if (srcCard && srcCard !== card && (targetParent === rightContainer || targetParent === leftContainer)) {
-          targetParent.insertBefore(srcCard, card);
-          updateCardDockButtons(srcCard);
-          updateLeftDockVisibility();
-          saveCardOrder(); saveDockState();
-        }
-      });
-    });
-
-    // Permette drop anche sul contenitore vuoto/fondo colonna destra o sinistra
-    [rightContainer, leftContainer].forEach((box) => {
-      if (!box) return;
-      box.addEventListener("dragover", (e) => { if (dev.reorderMode) e.preventDefault(); });
-      box.addEventListener("drop", (e) => {
-        if (!dev.reorderMode) return;
-        const raw = e.dataTransfer.getData("text/plain") || "";
-        if (!raw.startsWith("card:") || e.target.closest(".dev-card")) return;
-        e.preventDefault();
-        const srcCard = cardMap.get(raw.slice(5));
-        if (srcCard) {
-          box.appendChild(srcCard);
-          updateCardDockButtons(srcCard);
-          updateLeftDockVisibility();
-          saveCardOrder(); saveDockState();
-        }
-      });
     });
 
     $("#dev-dock-left-clear")?.addEventListener("click", () => {
       if (!leftContainer) return;
-      $$(".dev-card", leftContainer).forEach((c) => dockCard(c, "right", false));
+      $$(".dev-card", leftContainer).forEach((c) => dockCard(c, "right", false, "restore"));
       saveCardOrder(); saveDockState();
-      window.BagBridgeAPI?.showToast?.("Tutti gli strumenti riportati nella colonna destra", 2000);
+      window.BagBridgeAPI?.showToast?.("All tools moved back to right column", 2000);
     });
 
     // Tab categorie superiori (#dev-cat-tabs) riorganizzabili via Drag & Drop quando ⇅ è attivo!
@@ -10187,41 +10424,63 @@
     } catch (_) {}
 
     const toggleReorderBtn = $("#dev-toggle-reorder");
-    const resetOrderBtn = $("#dev-reset-card-order");
     const applyReorderState = () => {
       rightContainer.classList.toggle("reorder-mode", dev.reorderMode);
       leftContainer?.classList.toggle("reorder-mode", dev.reorderMode);
       catTabsBar?.classList.toggle("reorder-tabs", dev.reorderMode);
       toggleReorderBtn?.classList.toggle("active", dev.reorderMode);
-      if (resetOrderBtn) resetOrderBtn.style.display = dev.reorderMode ? "" : "none";
-      getAllCards().forEach((c) => { c.draggable = dev.reorderMode && !c.classList.contains("card-floating"); });
       $$(".dev-cat-tab", catTabsBar || document).forEach((t) => { t.draggable = dev.reorderMode; });
     };
     toggleReorderBtn?.addEventListener("click", () => {
       dev.reorderMode = !dev.reorderMode;
       applyReorderState();
       window.BagBridgeAPI?.showToast?.(
-        dev.reorderMode ? "Riordino ATTIVO · Trascina schede in alto o strumenti ⋮⋮" : "Riordino pannelli e schede BLOCCATO",
-        2200
+        dev.reorderMode ? "Tab reorder ON · Drag top category tabs (tool panels are always draggable via grip)" : "Top category tabs locked (tool panels remain draggable via grip)",
+        2400
       );
     });
     applyReorderState();
 
-    // Ripristina ordine, dock sinistro, flottanti e stato collassato
-    try {
-      const savedDock = JSON.parse(localStorage.getItem(DOCK_KEY) || "null");
+    const readCssPx = (varName, fallback) => {
+      const v = parseInt(getComputedStyle(document.documentElement).getPropertyValue(varName), 10);
+      return Number.isFinite(v) && v > 0 ? v : fallback;
+    };
+    const setCssPx = (varName, storageKey, val, minV, maxV) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return;
+      const clamped = Math.max(minV, Math.min(maxV, Math.round(n)));
+      document.documentElement.style.setProperty(varName, clamped + "px");
+      try { if (storageKey) localStorage.setItem(storageKey, String(clamped)); } catch (_) {}
+    };
+
+    const applyDevDockAndOrder = (savedDock, savedOrd, savedCol, savedTabs, persist = false) => {
+      // Prima riporta tutte le card nella colonna destra in ordine default per evitare residui
+      defaultOrder.forEach((cid) => {
+        const el = cardMap.get(cid);
+        if (el) {
+          el.classList.remove("card-collapsed", "card-floating");
+          el.style.left = ""; el.style.top = ""; el.style.width = ""; el.style.height = ""; el.style.zIndex = "";
+          el.style.display = "";
+          rightContainer.appendChild(el);
+          updateCardDockButtons(el);
+        }
+      });
       if (savedDock && typeof savedDock === "object") {
-        Object.entries(savedDock).forEach(([cid, cfg]) => {
-          const el = cardMap.get(cid);
+        Object.entries(savedDock).forEach(([rawCid, cfg]) => {
+          const el = cardMap.get(normCardId(rawCid));
           if (!el || !cfg) return;
           if (cfg.mode === "left") dockCard(el, "left", false);
-          else if (cfg.mode === "float") floatCard(el, cfg.x, cfg.y, cfg.w, false);
+          else if (cfg.mode === "float") {
+            if (cfg.prevSide) el.dataset.prevDockSide = cfg.prevSide;
+            if (cfg.prevNextId) el.dataset.prevNextId = normCardId(cfg.prevNextId);
+            if (cfg.prevIdx !== undefined) el.dataset.prevDockIdx = String(cfg.prevIdx);
+            floatCard(el, cfg.x, cfg.y, cfg.w, false);
+          }
         });
       }
-      const savedOrd = JSON.parse(localStorage.getItem(ORD_KEY) || "null");
       if (savedOrd && typeof savedOrd === "object") {
-        const rightArr = Array.isArray(savedOrd) ? savedOrd : (savedOrd.right || []);
-        const leftArr = Array.isArray(savedOrd) ? [] : (savedOrd.left || []);
+        const rightArr = (Array.isArray(savedOrd) ? savedOrd : (savedOrd.right || [])).map(normCardId);
+        const leftArr = (Array.isArray(savedOrd) ? [] : (savedOrd.left || [])).map(normCardId);
         rightArr.forEach((cid) => {
           const el = cardMap.get(cid);
           if (el && el.parentElement === rightContainer) rightContainer.appendChild(el);
@@ -10231,34 +10490,728 @@
           if (el && leftContainer && el.parentElement === leftContainer) leftContainer.appendChild(el);
         });
       }
-      const savedCol = JSON.parse(localStorage.getItem(COL_KEY) || "[]");
       if (Array.isArray(savedCol)) {
-        savedCol.forEach((cid) => cardMap.get(cid)?.classList.add("card-collapsed"));
+        savedCol.forEach((rawCid) => cardMap.get(normCardId(rawCid))?.classList.add("card-collapsed"));
       }
-    } catch (_) {}
-    updateLeftDockVisibility();
-
-    $("#dev-reset-card-order")?.addEventListener("click", () => {
-      defaultOrder.forEach((cid) => {
-        const el = cardMap.get(cid);
-        if (el) { el.classList.remove("card-collapsed"); dockCard(el, "right", false); rightContainer.appendChild(el); }
-      });
       const anchorBtn = $("#dev-toggle-reorder");
-      if (catTabsBar && anchorBtn) {
-        defaultTabOrder.forEach((dc) => {
+      if (catTabsBar && anchorBtn && Array.isArray(savedTabs) && savedTabs.length) {
+        savedTabs.forEach((dc) => {
           const t = catTabsBar.querySelector(`.dev-cat-tab[data-dcat="${dc}"]`);
           if (t) catTabsBar.insertBefore(t, anchorBtn);
         });
       }
+      // Ri-applica il filtro categoria attivo (mantenendo sempre visibili Scopes + Layers)
+      const activeCat = $(".dev-cat-tab.active")?.dataset.dcat || "all";
+      $$("#dev-tools-scroll .dev-card, #dev-dock-left-scroll .dev-card").forEach((card) => {
+        const alwaysVis = card.dataset.alwaysVisible === "1";
+        card.style.display = (activeCat === "all" || alwaysVis || card.dataset.dsec === activeCat) ? "" : "none";
+      });
+      updateLeftDockVisibility();
+      if (persist) { saveCardOrder(); saveDockState(); saveCollapsedCards(); saveTabOrder(); }
+    };
+
+    // Ripristina ordine, dock sinistro, flottanti e stato collassato da localStorage
+    try {
+      const savedDock = JSON.parse(localStorage.getItem(DOCK_KEY) || "null");
+      const savedOrd = JSON.parse(localStorage.getItem(ORD_KEY) || "null");
+      const savedCol = JSON.parse(localStorage.getItem(COL_KEY) || "[]");
+      const savedTabs = JSON.parse(localStorage.getItem(TAB_KEY) || "[]");
+      if (savedDock || savedOrd || (Array.isArray(savedCol) && savedCol.length) || (Array.isArray(savedTabs) && savedTabs.length)) {
+        applyDevDockAndOrder(savedDock, savedOrd, savedCol, savedTabs, false);
+      }
+    } catch (_) {}
+    updateLeftDockVisibility();
+
+    const resetDevelopLayout = (silent = false) => {
+      applyDevDockAndOrder(null, null, [], defaultTabOrder, false);
+      const allBtn = catTabsBar?.querySelector('.dev-cat-tab[data-dcat="all"]');
+      if (allBtn) allBtn.click();
+      const histTab = $(".dev-scope-tab[data-scope=\"hist\"]");
+      if (histTab) histTab.click();
+      // Ripristina larghezze colonne Sviluppo ai valori predefiniti
+      setCssPx("--dev-browser-w", "bagbridge_dev_browser_w", 198, 132, 390);
+      setCssPx("--dev-dock-left-w", "bagbridge_dev_dock_left_w", 284, 236, 440);
+      setCssPx("--dev-tools-w", "bagbridge_dev_tools_w", 304, 248, 480);
+      setCssPx("--dev-right-w", "bagbridge_dev_right_w", 256, 200, 420);
+      document.documentElement.style.removeProperty("--dev-layers-h");
+      const rp = $("#dev-right-panel"), rz = $("#dev-right-resizer");
+      if (rp) rp.classList.add("hidden");
+      if (rz) rz.style.display = "none";
+      $("#dev-btn-right-pane")?.classList.remove("active");
       try {
         localStorage.removeItem(ORD_KEY);
         localStorage.removeItem(DOCK_KEY);
         localStorage.removeItem(TAB_KEY);
         localStorage.removeItem(COL_KEY);
+        localStorage.removeItem("bagbridge_layers_h");
       } catch (_) {}
       updateLeftDockVisibility();
-      window.BagBridgeAPI?.showToast?.("Ordine schede, strumenti e posizione colonne ripristinati");
+      if (!silent) window.BagBridgeAPI?.showToast?.("Default panel order and column layout restored");
+    };
+
+    devLayoutCtrl = {
+      capture() {
+        const dockState = {};
+        getAllCards().forEach((c) => {
+          const cid = c.dataset.cardId;
+          if (c.classList.contains("card-floating")) {
+            dockState[cid] = {
+              mode: "float",
+              x: parseInt(c.style.left, 10) || 180,
+              y: parseInt(c.style.top, 10) || 96,
+              w: parseInt(c.style.width, 10) || 306,
+              prevSide: c.dataset.prevDockSide || "right",
+              prevNextId: c.dataset.prevNextId || "",
+              prevIdx: Number(c.dataset.prevDockIdx ?? -1),
+            };
+          } else if (leftContainer && c.parentElement === leftContainer) {
+            dockState[cid] = { mode: "left" };
+          } else {
+            dockState[cid] = { mode: "right" };
+          }
+        });
+        return {
+          rightOrder: $$(".dev-card", rightContainer).map((c) => c.dataset.cardId),
+          leftOrder: leftContainer ? $$(".dev-card", leftContainer).map((c) => c.dataset.cardId) : [],
+          dockState,
+          tabOrder: catTabsBar ? $$(".dev-cat-tab", catTabsBar).map((t) => t.dataset.dcat) : [...defaultTabOrder],
+          collapsed: getAllCards().filter((c) => c.classList.contains("card-collapsed")).map((c) => c.dataset.cardId),
+          activeCat: $(".dev-cat-tab.active")?.dataset.dcat || "all",
+          activeScope: dev.scopeMode || "hist",
+          rightPanelOpen: !$("#dev-right-panel")?.classList.contains("hidden"),
+          cols: {
+            browserW: readCssPx("--dev-browser-w", 198),
+            dockLeftW: readCssPx("--dev-dock-left-w", 284),
+            toolsW: readCssPx("--dev-tools-w", 304),
+            rightW: readCssPx("--dev-right-w", 256),
+            layersH: readCssPx("--dev-layers-h", 148),
+          },
+        };
+      },
+      apply(cfg) {
+        if (!cfg || typeof cfg !== "object") return;
+        if (cfg.cols) {
+          if (cfg.cols.browserW) setCssPx("--dev-browser-w", "bagbridge_dev_browser_w", cfg.cols.browserW, 132, 390);
+          if (cfg.cols.dockLeftW) setCssPx("--dev-dock-left-w", "bagbridge_dev_dock_left_w", cfg.cols.dockLeftW, 236, 440);
+          if (cfg.cols.toolsW) setCssPx("--dev-tools-w", "bagbridge_dev_tools_w", cfg.cols.toolsW, 248, 480);
+          if (cfg.cols.rightW) setCssPx("--dev-right-w", "bagbridge_dev_right_w", cfg.cols.rightW, 200, 420);
+          if (cfg.cols.layersH) setCssPx("--dev-layers-h", "bagbridge_layers_h", cfg.cols.layersH, 76, 620);
+        }
+        if (typeof cfg.rightPanelOpen === "boolean") {
+          const rp = $("#dev-right-panel"), rz = $("#dev-right-resizer");
+          if (rp) rp.classList.toggle("hidden", !cfg.rightPanelOpen);
+          if (rz) rz.style.display = cfg.rightPanelOpen ? "" : "none";
+          $("#dev-btn-right-pane")?.classList.toggle("active", cfg.rightPanelOpen);
+        }
+        applyDevDockAndOrder(
+          cfg.dockState || null,
+          { right: cfg.rightOrder || [], left: cfg.leftOrder || [] },
+          cfg.collapsed || [],
+          cfg.tabOrder || defaultTabOrder,
+          true
+        );
+        if (cfg.activeCat) {
+          const catBtn = catTabsBar?.querySelector(`.dev-cat-tab[data-dcat="${cfg.activeCat}"]`);
+          if (catBtn) catBtn.click();
+        }
+        if (cfg.activeScope) {
+          const sBtn = $(`.dev-scope-tab[data-scope="${cfg.activeScope}"]`);
+          if (sBtn) sBtn.click();
+        }
+      },
+      reset: resetDevelopLayout,
+    };
+
+    $("#dev-reset-card-order")?.addEventListener("click", () => resetDevelopLayout(false));
+  }
+
+  // ============================================================================
+  // PANNELLI TETHER RIORGANIZZABILI CON GRIP VISIBILE (STESSO MOTORE CAPTURE ONE)
+  // Default: #1 Exposure Evaluation (Histogram) + #2 Layers & Masks in alto!
+  // ============================================================================
+  function initTetherReorderableCards() {
+    const leftScroll = $("#tether-left-scroll");
+    const rightScroll = $("#tether-right-scroll");
+    const leftPanel = $("#tether-tools-panel");
+    const rightPanel = $("#tether-right-panel");
+    if (!leftScroll || !rightScroll) return;
+
+    const T_ORD_KEY = "bagbridge_tether_card_order_v223";
+    const T_COL_KEY = "bagbridge_tether_card_collapsed_v223";
+
+    const cardMap = new Map();
+    const defaultLeft = [];
+    const defaultRight = [];
+
+    const dropIndicator = document.createElement("div");
+    dropIndicator.className = "dev-drop-indicator";
+    const removeDropIndicator = () => {
+      if (dropIndicator.parentElement) dropIndicator.parentElement.removeChild(dropIndicator);
+      leftPanel?.classList.remove("dock-drop-active");
+      rightPanel?.classList.remove("dock-drop-active");
+    };
+
+    const saveTetherOrder = () => {
+      try {
+        localStorage.setItem(T_ORD_KEY, JSON.stringify({
+          left: $$(".dev-card", leftScroll).map((c) => c.dataset.cardId),
+          right: $$(".dev-card", rightScroll).map((c) => c.dataset.cardId),
+        }));
+      } catch (_) {}
+    };
+    const saveTetherCollapsed = () => {
+      try {
+        const col = Array.from(cardMap.values()).filter((c) => c.classList.contains("card-collapsed")).map((c) => c.dataset.cardId);
+        localStorage.setItem(T_COL_KEY, JSON.stringify(col));
+      } catch (_) {}
+    };
+
+    const computeTetherDrop = (clientX, clientY, draggedCard) => {
+      const lRect = leftPanel?.getBoundingClientRect();
+      const rRect = rightPanel && !rightPanel.classList.contains("hidden") ? rightPanel.getBoundingClientRect() : null;
+      let container = null;
+      let side = null;
+      if (lRect && clientX <= lRect.right + 32) {
+        container = leftScroll; side = "left";
+      } else if (rRect && clientX >= rRect.left - 32) {
+        container = rightScroll; side = "right";
+      }
+      if (!container) return null;
+      const visibleCards = Array.from(container.querySelectorAll(":scope > .dev-card")).filter((c) => {
+        if (c === draggedCard || c.style.display === "none") return false;
+        return c.getBoundingClientRect().height > 0;
+      });
+      let beforeCard = null;
+      for (const c of visibleCards) {
+        const r = c.getBoundingClientRect();
+        if (clientY < r.top + r.height * 0.5) { beforeCard = c; break; }
+      }
+      return { side, container, beforeCard };
+    };
+
+    const wireTetherCard = (card, colName, idx) => {
+      const head = $(".dev-card-head", card);
+      const titleSpan = head?.querySelector(":scope > span");
+      const cid = card.dataset.cardId || ("tether_" + colName + "_" + idx + "_" + (titleSpan?.textContent || "").toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+      card.dataset.cardId = cid;
+      cardMap.set(cid, card);
+      if (colName === "left") defaultLeft.push(cid); else defaultRight.push(cid);
+      if (!head || !titleSpan) return;
+
+      const grip = document.createElement("span");
+      grip.className = "dev-card-drag-grip";
+      grip.title = "Drag to reorder or move between Tether columns";
+      grip.setAttribute("role", "button");
+      grip.setAttribute("aria-label", "Drag panel");
+      grip.innerHTML = `<svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor" aria-hidden="true"><circle cx="3" cy="2.5" r="1.25"/><circle cx="7" cy="2.5" r="1.25"/><circle cx="3" cy="7" r="1.25"/><circle cx="7" cy="7" r="1.25"/><circle cx="3" cy="11.5" r="1.25"/><circle cx="7" cy="11.5" r="1.25"/></svg>`;
+
+      const colBtn = document.createElement("button");
+      colBtn.type = "button";
+      colBtn.className = "dev-card-collapse-btn";
+      colBtn.title = "Collapse / Expand tool (or drag to move)";
+      colBtn.innerHTML = `<span class="card-chev">▾</span><span>${titleSpan.textContent}</span>`;
+      colBtn.onclick = () => {
+        const ts = Number(card.dataset.justDraggedTs || 0);
+        if (Date.now() - ts < 220) return;
+        card.classList.toggle("card-collapsed");
+        saveTetherCollapsed();
+      };
+      titleSpan.replaceWith(colBtn);
+      head.insertBefore(grip, colBtn);
+
+      const startDrag = (e, immediate) => {
+        if (e.button !== 0) return;
+        if (!immediate && e.target.closest("button:not(.dev-card-collapse-btn), input, select, label")) return;
+        const startX = e.clientX, startY = e.clientY;
+        const threshold = immediate ? 3 : 7;
+        const titleText = colBtn.querySelector("span:last-child")?.textContent?.trim() || cid;
+        let started = false, ghostEl = null, lastPlace = null, lastEv = e, raf = 0;
+
+        const scrollTick = () => {
+          if (!started) { raf = 0; return; }
+          if (lastPlace?.container) {
+            const c = lastPlace.container, r = c.getBoundingClientRect();
+            if (lastEv.clientY < r.top + 44) c.scrollTop -= 9;
+            else if (lastEv.clientY > r.bottom - 44) c.scrollTop += 9;
+          }
+          raf = requestAnimationFrame(scrollTick);
+        };
+        const update = (ev) => {
+          lastEv = ev;
+          if (ghostEl) {
+            ghostEl.style.left = `${Math.max(8, Math.min(window.innerWidth - 230, ev.clientX - 24))}px`;
+            ghostEl.style.top = `${Math.max(44, Math.min(window.innerHeight - 44, ev.clientY - 16))}px`;
+          }
+          lastPlace = computeTetherDrop(ev.clientX, ev.clientY, card);
+          if (!lastPlace) { removeDropIndicator(); return; }
+          leftPanel?.classList.toggle("dock-drop-active", lastPlace.side === "left");
+          rightPanel?.classList.toggle("dock-drop-active", lastPlace.side === "right");
+          if (lastPlace.beforeCard && lastPlace.beforeCard.parentElement === lastPlace.container) {
+            lastPlace.container.insertBefore(dropIndicator, lastPlace.beforeCard);
+          } else {
+            lastPlace.container.appendChild(dropIndicator);
+          }
+        };
+        const onMove = (ev) => {
+          if (!started) {
+            if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < threshold) return;
+            started = true;
+            document.body.classList.add("dev-panel-dragging");
+            card.classList.add("card-dragging-source");
+            ghostEl = document.createElement("div");
+            ghostEl.className = "dev-card-drag-ghost";
+            ghostEl.innerHTML = `<span style="color:#38BDF8;font-size:13px;">⋮⋮</span><span>${titleText.replace(/</g, "&lt;")}</span><span class="ghost-hint">Drop in column</span>`;
+            document.body.appendChild(ghostEl);
+            if (!raf) raf = requestAnimationFrame(scrollTick);
+          }
+          ev.preventDefault();
+          update(ev);
+        };
+        const onUp = (ev) => {
+          document.removeEventListener("mousemove", onMove);
+          document.removeEventListener("mouseup", onUp);
+          if (raf) { cancelAnimationFrame(raf); raf = 0; }
+          document.body.classList.remove("dev-panel-dragging");
+          card.classList.remove("card-dragging-source");
+          if (ghostEl) { ghostEl.remove(); ghostEl = null; }
+          removeDropIndicator();
+          if (!started) return;
+          card.dataset.justDraggedTs = String(Date.now());
+          const place = computeTetherDrop(ev.clientX, ev.clientY, card);
+          if (place) {
+            if (place.beforeCard && place.beforeCard.parentElement === place.container) {
+              place.container.insertBefore(card, place.beforeCard);
+            } else {
+              place.container.appendChild(card);
+            }
+            saveTetherOrder();
+          }
+        };
+        if (immediate) e.preventDefault();
+        document.addEventListener("mousemove", onMove);
+        document.addEventListener("mouseup", onUp);
+      };
+
+      grip.addEventListener("mousedown", (e) => { e.stopPropagation(); startDrag(e, true); });
+      head.addEventListener("mousedown", (e) => { if (!e.target.closest(".dev-card-drag-grip")) startDrag(e, false); });
+    };
+
+    $$(".dev-card", leftScroll).forEach((c, i) => wireTetherCard(c, "left", i));
+    $$(".dev-card", rightScroll).forEach((c, i) => wireTetherCard(c, "right", i));
+
+    const applyTetherOrder = (ord, col, persist = false) => {
+      defaultLeft.forEach((cid) => { const el = cardMap.get(cid); if (el) { el.classList.remove("card-collapsed"); leftScroll.appendChild(el); } });
+      defaultRight.forEach((cid) => { const el = cardMap.get(cid); if (el) { el.classList.remove("card-collapsed"); rightScroll.appendChild(el); } });
+      if (ord && typeof ord === "object") {
+        (ord.left || []).forEach((cid) => { const el = cardMap.get(cid); if (el) leftScroll.appendChild(el); });
+        (ord.right || []).forEach((cid) => { const el = cardMap.get(cid); if (el) rightScroll.appendChild(el); });
+      }
+      if (Array.isArray(col)) col.forEach((cid) => cardMap.get(cid)?.classList.add("card-collapsed"));
+      if (persist) { saveTetherOrder(); saveTetherCollapsed(); }
+    };
+
+    try {
+      const savedOrd = JSON.parse(localStorage.getItem(T_ORD_KEY) || "null");
+      const savedCol = JSON.parse(localStorage.getItem(T_COL_KEY) || "[]");
+      if (savedOrd || (Array.isArray(savedCol) && savedCol.length)) applyTetherOrder(savedOrd, savedCol, false);
+    } catch (_) {}
+
+    const readPx = (v, fb) => {
+      const n = parseInt(getComputedStyle(document.documentElement).getPropertyValue(v), 10);
+      return Number.isFinite(n) && n > 0 ? n : fb;
+    };
+    const setPx = (v, k, val, mn, mx) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return;
+      const cl = Math.max(mn, Math.min(mx, Math.round(n)));
+      document.documentElement.style.setProperty(v, cl + "px");
+      try { if (k) localStorage.setItem(k, String(cl)); } catch (_) {}
+    };
+
+    tetherLayoutCtrl = {
+      capture() {
+        return {
+          leftOrder: $$(".dev-card", leftScroll).map((c) => c.dataset.cardId),
+          rightOrder: $$(".dev-card", rightScroll).map((c) => c.dataset.cardId),
+          collapsed: Array.from(cardMap.values()).filter((c) => c.classList.contains("card-collapsed")).map((c) => c.dataset.cardId),
+          rightPanelOpen: !rightPanel?.classList.contains("hidden"),
+          cols: {
+            leftW: readPx("--tether-left-w", 368),
+            rightW: readPx("--tether-right-w", 328),
+          },
+        };
+      },
+      apply(cfg) {
+        if (!cfg || typeof cfg !== "object") return;
+        if (cfg.cols) {
+          if (cfg.cols.leftW) setPx("--tether-left-w", "bagbridge_tether_left_w_v2", cfg.cols.leftW, 320, 580);
+          if (cfg.cols.rightW) setPx("--tether-right-w", "bagbridge_tether_right_w_v2", cfg.cols.rightW, 268, 560);
+        }
+        if (typeof cfg.rightPanelOpen === "boolean") {
+          const rz = $("#tether-right-resizer");
+          rightPanel?.classList.toggle("hidden", !cfg.rightPanelOpen);
+          if (rz) rz.style.display = cfg.rightPanelOpen ? "" : "none";
+          $("#tether-btn-right-pane")?.classList.toggle("active", cfg.rightPanelOpen);
+        }
+        applyTetherOrder({ left: cfg.leftOrder || [], right: cfg.rightOrder || [] }, cfg.collapsed || [], true);
+      },
+      reset() {
+        applyTetherOrder(null, [], false);
+        setPx("--tether-left-w", "bagbridge_tether_left_w_v2", 368, 320, 580);
+        setPx("--tether-right-w", "bagbridge_tether_right_w_v2", 328, 268, 560);
+        rightPanel?.classList.remove("hidden");
+        if ($("#tether-right-resizer")) $("#tether-right-resizer").style.display = "";
+        $("#tether-btn-right-pane")?.classList.add("active");
+        try {
+          localStorage.removeItem(T_ORD_KEY);
+          localStorage.removeItem(T_COL_KEY);
+        } catch (_) {}
+      },
+    };
+  }
+
+  // ============================================================================
+  // WORKSPACE MANAGER (CAPTURE ONE / PHOTOSHOP / CINEMA 4D STYLE)
+  // Startup Workspace · Save · Load · Export .bagworkspace.json · Import · Reset
+  // ============================================================================
+  function initWorkspaceManager() {
+    const wrap = $("#ws-menu-wrap");
+    const btn = $("#btn-ws-menu");
+    const dd = $("#ws-dropdown");
+    const listEl = $("#ws-dd-list");
+    const importInput = $("#ws-import-input");
+    if (!wrap || !btn || !dd || !listEl) return;
+
+    const STARTUP_LS_KEY = "bagbridge_startup_workspace_v1";
+    let savedWorkspaces = [];
+    let startupWorkspace = null;
+    let lastActiveWsName = "";
+    let startupApplied = false;
+
+    const closeMenu = () => {
+      dd.style.display = "none";
+      btn.classList.remove("open");
+    };
+    const openMenu = () => {
+      renderWorkspaceDropdown();
+      dd.style.display = "flex";
+      btn.classList.add("open");
+    };
+
+    const captureWorkspaceSnapshot = (name = "Custom Workspace") => ({
+      format: "bagbridge-workspace-v1",
+      appVersion: window.BagBridgeAPI?.getState?.()?.info?.version || "2.22.3",
+      exportedAt: new Date().toISOString(),
+      name,
+      activeWorkspace: dev.workspace || "library",
+      theme: window.BagBridgeAPI?.getTheme?.() || "dark",
+      lang: window.BB_I18N?.lang || "en",
+      library: window.BagBridgeAPI?.getLibraryLayout?.() || {},
+      develop: devLayoutCtrl?.capture?.() || {},
+      tether: tetherLayoutCtrl?.capture?.() || {},
     });
+
+    const applyWorkspaceSnapshot = (rawSnap, { switchTab = true } = {}) => {
+      if (!rawSnap || typeof rawSnap !== "object") return false;
+      const snap = (rawSnap.layout && typeof rawSnap.layout === "object") ? rawSnap.layout : rawSnap;
+      if (snap.theme) window.BagBridgeAPI?.applyTheme?.(snap.theme);
+      if (snap.lang === "en" || snap.lang === "it") {
+        window.BB_I18N?.setLang?.(snap.lang, false);
+      }
+      if (snap.library) window.BagBridgeAPI?.applyLibraryLayout?.(snap.library);
+      if (snap.develop) devLayoutCtrl?.apply?.(snap.develop);
+      if (snap.tether) tetherLayoutCtrl?.apply?.(snap.tether);
+      if (switchTab && ["library", "develop", "tether"].includes(snap.activeWorkspace)) {
+        switchWorkspace(snap.activeWorkspace);
+      }
+      requestAnimationFrame(() => {
+        if (dev.workspace === "develop") {
+          if (isCompareGridActive()) renderCompareGrid();
+          else if (dev.imgW) applyZoomUi();
+        } else if (dev.workspace === "tether") {
+          applyTetherZoomUi();
+          drawTetherNavigator();
+        }
+      });
+      return true;
+    };
+
+    const refreshFromServer = async () => {
+      try {
+        const res = await fetch("/api/workspaces/list").then((r) => r.json());
+        if (res.ok) {
+          savedWorkspaces = Array.isArray(res.workspaces) ? res.workspaces : [];
+          startupWorkspace = res.startupWorkspace && typeof res.startupWorkspace === "object" ? res.startupWorkspace : null;
+          try {
+            if (startupWorkspace) localStorage.setItem(STARTUP_LS_KEY, JSON.stringify(startupWorkspace));
+            else localStorage.removeItem(STARTUP_LS_KEY);
+          } catch (_) {}
+          renderWorkspaceDropdown();
+        }
+      } catch (_) {}
+    };
+
+    const setStartupWorkspace = async (name, layoutObj) => {
+      const payload = { name: name || "Startup Workspace", layout: layoutObj };
+      const res = await fetch("/api/workspaces/set-startup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ startupWorkspace: payload }),
+      }).then((r) => r.json());
+      if (res.ok) {
+        startupWorkspace = res.startupWorkspace || payload;
+        try { localStorage.setItem(STARTUP_LS_KEY, JSON.stringify(startupWorkspace)); } catch (_) {}
+        renderWorkspaceDropdown();
+        window.BagBridgeAPI?.showToast?.(`Startup workspace set: ${startupWorkspace.name}`, 2400);
+      }
+    };
+
+    const saveNamedWorkspace = async (name, layoutObj) => {
+      const res = await fetch("/api/workspaces/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, layout: layoutObj }),
+      }).then((r) => r.json());
+      if (res.ok) {
+        savedWorkspaces = Array.isArray(res.workspaces) ? res.workspaces : savedWorkspaces;
+        lastActiveWsName = name;
+        renderWorkspaceDropdown();
+        return true;
+      }
+      return false;
+    };
+
+    const deleteNamedWorkspace = async (name, id = "") => {
+      const res = await fetch("/api/workspaces/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, name }),
+      }).then((r) => r.json());
+      if (res.ok) {
+        savedWorkspaces = Array.isArray(res.workspaces) ? res.workspaces : [];
+        startupWorkspace = res.startupWorkspace && typeof res.startupWorkspace === "object" ? res.startupWorkspace : null;
+        try {
+          if (startupWorkspace) localStorage.setItem(STARTUP_LS_KEY, JSON.stringify(startupWorkspace));
+          else localStorage.removeItem(STARTUP_LS_KEY);
+        } catch (_) {}
+        renderWorkspaceDropdown();
+        window.BagBridgeAPI?.showToast?.(`Workspace deleted: ${name}`, 2000);
+      }
+    };
+
+    const resetToFactoryWorkspace = async () => {
+      try {
+        await fetch("/api/workspaces/set-startup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ startupWorkspace: null }),
+        });
+      } catch (_) {}
+      startupWorkspace = null;
+      lastActiveWsName = "";
+      try { localStorage.removeItem(STARTUP_LS_KEY); } catch (_) {}
+      window.BagBridgeAPI?.applyLibraryLayout?.({
+        leftW: 278, rightW: 306, viewMode: "grid", thumbSize: 200, sortBy: "name", sortAsc: true,
+      });
+      devLayoutCtrl?.reset?.(true);
+      tetherLayoutCtrl?.reset?.();
+      renderWorkspaceDropdown();
+      window.BagBridgeAPI?.showToast?.("Default workspace restored (Scopes + Layers at top)", 2600);
+    };
+
+    const renderWorkspaceDropdown = () => {
+      btn.classList.toggle("has-startup", Boolean(startupWorkspace && startupWorkspace.layout));
+      listEl.innerHTML = "";
+      const startupName = startupWorkspace?.name || "";
+      const hasCustomStartup = Boolean(startupWorkspace?.layout) && !savedWorkspaces.some((w) => w.name === startupName);
+
+      if (hasCustomStartup) {
+        const row = document.createElement("div");
+        row.className = "ws-dd-ws-row";
+        const loadBtn = document.createElement("button");
+        loadBtn.type = "button";
+        loadBtn.className = "ws-dd-ws-btn";
+        loadBtn.innerHTML = `<span class="ws-dd-ws-name">${startupName.replace(/</g, "&lt;")}</span><span class="ws-dd-startup-badge">Startup</span>`;
+        loadBtn.onclick = () => {
+          applyWorkspaceSnapshot(startupWorkspace.layout, { switchTab: true });
+          closeMenu();
+          window.BagBridgeAPI?.showToast?.(`Workspace loaded: ${startupName}`, 2000);
+        };
+        row.appendChild(loadBtn);
+        listEl.appendChild(row);
+      }
+
+      if (!savedWorkspaces.length && !hasCustomStartup) {
+        const empty = document.createElement("div");
+        empty.className = "ws-dd-empty";
+        empty.textContent = "No saved workspaces yet";
+        listEl.appendChild(empty);
+        return;
+      }
+
+      savedWorkspaces.forEach((ws) => {
+        const isStartup = Boolean(startupWorkspace && startupWorkspace.name === ws.name);
+        const row = document.createElement("div");
+        row.className = "ws-dd-ws-row";
+
+        const loadBtn = document.createElement("button");
+        loadBtn.type = "button";
+        loadBtn.className = "ws-dd-ws-btn";
+        loadBtn.title = "Load this workspace layout";
+        loadBtn.innerHTML = `<span class="ws-dd-ws-name">${String(ws.name || "Workspace").replace(/</g, "&lt;")}</span>`
+          + (isStartup ? `<span class="ws-dd-startup-badge">Startup</span>` : "");
+        loadBtn.onclick = () => {
+          lastActiveWsName = ws.name;
+          applyWorkspaceSnapshot(ws.layout, { switchTab: true });
+          closeMenu();
+          window.BagBridgeAPI?.showToast?.(`Workspace loaded: ${ws.name}`, 2000);
+        };
+
+        const starBtn = document.createElement("button");
+        starBtn.type = "button";
+        starBtn.className = "ws-dd-star-btn" + (isStartup ? " active" : "");
+        starBtn.textContent = isStartup ? "★" : "☆";
+        starBtn.title = isStartup ? "Active Startup Workspace" : "Set as Startup Workspace";
+        starBtn.onclick = (e) => {
+          e.stopPropagation();
+          setStartupWorkspace(ws.name, ws.layout);
+        };
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "ws-dd-del";
+        delBtn.textContent = "✕";
+        delBtn.title = "Delete workspace";
+        delBtn.onclick = (e) => {
+          e.stopPropagation();
+          if (window.confirm(`Delete saved workspace "${ws.name}"?`)) {
+            deleteNamedWorkspace(ws.name, ws.id || "");
+          }
+        };
+
+        row.append(loadBtn, starBtn, delBtn);
+        listEl.appendChild(row);
+      });
+    };
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (dd.style.display === "none" || !dd.style.display) openMenu();
+      else closeMenu();
+    });
+    document.addEventListener("click", (e) => {
+      if (!wrap.contains(e.target)) closeMenu();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && dd.style.display !== "none") closeMenu();
+    });
+
+    $("#ws-act-set-startup")?.addEventListener("click", async () => {
+      closeMenu();
+      const wsName = "Startup Workspace";
+      const snap = captureWorkspaceSnapshot(wsName);
+      await setStartupWorkspace(wsName, snap);
+    });
+
+    $("#ws-act-save")?.addEventListener("click", async () => {
+      closeMenu();
+      const suggested = lastActiveWsName || "Studio Workspace";
+      const name = window.prompt("Workspace name:", suggested);
+      if (!name || !name.trim()) return;
+      const cleanName = name.trim().slice(0, 80);
+      const snap = captureWorkspaceSnapshot(cleanName);
+      const ok = await saveNamedWorkspace(cleanName, snap);
+      if (ok) window.BagBridgeAPI?.showToast?.(`Workspace saved: ${cleanName}`, 2200);
+    });
+
+    $("#ws-act-export")?.addEventListener("click", () => {
+      closeMenu();
+      const suggested = lastActiveWsName || "BagBridge_Workspace";
+      const name = window.prompt("Export workspace name:", suggested);
+      if (!name || !name.trim()) return;
+      const cleanName = name.trim().slice(0, 80);
+      const payload = {
+        format: "bagbridge-workspace-v1",
+        name: cleanName,
+        exportedAt: new Date().toISOString(),
+        layout: captureWorkspaceSnapshot(cleanName),
+      };
+      const safeFile = cleanName.replace(/[^a-zA-Z0-9._-]+/g, "_") + ".bagworkspace.json";
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = safeFile;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      window.BagBridgeAPI?.showToast?.(`Workspace exported: ${safeFile}`, 2400);
+    });
+
+    $("#ws-act-import")?.addEventListener("click", () => {
+      closeMenu();
+      if (importInput) { importInput.value = ""; importInput.click(); }
+    });
+
+    importInput?.addEventListener("change", async () => {
+      const file = importInput.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const layout = (parsed && parsed.layout && typeof parsed.layout === "object") ? parsed.layout : parsed;
+        if (!layout || typeof layout !== "object" || (!layout.develop && !layout.library && !layout.tether)) {
+          window.BagBridgeAPI?.showToast?.("Invalid workspace file (.bagworkspace.json)", 2800);
+          return;
+        }
+        const fallbackName = file.name.replace(/\.bagworkspace\.json$/i, "").replace(/\.json$/i, "") || "Imported Workspace";
+        const wsName = String(parsed.name || layout.name || fallbackName).trim().slice(0, 80);
+        await saveNamedWorkspace(wsName, layout);
+        applyWorkspaceSnapshot(layout, { switchTab: true });
+        window.BagBridgeAPI?.showToast?.(`Workspace imported: ${wsName}`, 2600);
+      } catch (err) {
+        window.BagBridgeAPI?.showToast?.("Error importing workspace: " + (err.message || err), 3000);
+      }
+    });
+
+    $("#ws-act-reset-default")?.addEventListener("click", async () => {
+      closeMenu();
+      if (!window.confirm("Reset workspace layout to factory default (Scopes + Layers at top) and clear Startup Workspace?")) return;
+      await resetToFactoryWorkspace();
+    });
+
+    // Applicazione automatica dello Startup Workspace all'avvio appena /api/info è pronto
+    const onInfoReady = (info) => {
+      if (!info) return;
+      savedWorkspaces = Array.isArray(info.workspaces) ? info.workspaces : [];
+      startupWorkspace = info.startupWorkspace && typeof info.startupWorkspace === "object" ? info.startupWorkspace : null;
+      try {
+        if (startupWorkspace) localStorage.setItem(STARTUP_LS_KEY, JSON.stringify(startupWorkspace));
+        else localStorage.removeItem(STARTUP_LS_KEY);
+      } catch (_) {}
+      renderWorkspaceDropdown();
+      if (!startupApplied && startupWorkspace && startupWorkspace.layout) {
+        startupApplied = true;
+        lastActiveWsName = startupWorkspace.name || "";
+        applyWorkspaceSnapshot(startupWorkspace.layout, { switchTab: true });
+      }
+    };
+
+    window.addEventListener("bagbridge:ready", (ev) => onInfoReady(ev?.detail?.info));
+    const existingInfo = window.BagBridgeAPI?.getState?.()?.info;
+    if (existingInfo && existingInfo.version) {
+      onInfoReady(existingInfo);
+    } else {
+      refreshFromServer();
+    }
+
+    window.BagBridgeWorkspaces = {
+      capture: captureWorkspaceSnapshot,
+      apply: applyWorkspaceSnapshot,
+      reset: resetToFactoryWorkspace,
+      refresh: refreshFromServer,
+    };
   }
 
   function showDevelopContextMenu(x, y, targetPath) {
@@ -10503,10 +11456,12 @@
     document.body.dataset.workspace = "library";
     if ($("#dev-floating-layer")) $("#dev-floating-layer").style.display = "none";
     initReorderableToolCards();
+    initTetherReorderableCards();
     initLumaCurveInteraction();
     initColorWheels();
     initColorEditorWheelInteraction();
     bindDevelopEvents();
+    initWorkspaceManager();
     loadAiCapabilities();
     renderLayersPanel();
     drawLumaCurveEditor();

@@ -24,12 +24,30 @@
         </div>
       </div>
 
-      <!-- WORKSPACE SWITCHER WORKSPACE SWITCHER -->
+      <!-- WORKSPACE SWITCHER -->
       <nav class="ws-switcher" id="ws-switcher" aria-label="Workspaces">
         <button class="ws-tab active" data-ws="library" title="Library &amp; XMP Catalog (G)">Library</button>
         <button class="ws-tab" data-ws="develop" title="GPU RAW Develop Studio (D)">Develop</button>
         <button class="ws-tab" data-ws="tether" title="Tether &amp; Reference Overlay (T)">Tether</button>
       </nav>
+
+      <!-- WORKSPACE LAYOUT MANAGER (STARTUP, SAVE, EXPORT, IMPORT, RESET) -->
+      <div class="ws-menu-wrap" id="ws-menu-wrap">
+        <button type="button" class="ws-menu-btn" id="btn-ws-menu" title="Manage, save, export &amp; import workspaces">Workspace ▾</button>
+        <div class="ws-dropdown" id="ws-dropdown" style="display:none;">
+          <div class="ws-dd-head">SAVED WORKSPACES</div>
+          <div class="ws-dd-list" id="ws-dd-list"></div>
+          <div class="ws-dd-sep"></div>
+          <button type="button" class="ws-dd-item" id="ws-act-set-startup">★ Set Current as Startup Workspace</button>
+          <button type="button" class="ws-dd-item" id="ws-act-save">Save Workspace As…</button>
+          <div class="ws-dd-sep"></div>
+          <button type="button" class="ws-dd-item" id="ws-act-export">↗ Export Workspace (.bagworkspace.json)…</button>
+          <button type="button" class="ws-dd-item" id="ws-act-import">↙ Import Workspace (.bagworkspace.json)…</button>
+          <div class="ws-dd-sep"></div>
+          <button type="button" class="ws-dd-item ws-dd-danger" id="ws-act-reset-default">↺ Reset to Default Workspace</button>
+        </div>
+        <input type="file" id="ws-import-input" accept=".json,.bagworkspace.json" style="display:none;">
+      </div>
 
       <div class="nav-controls">
         <button class="tbtn" id="btn-back" title="Back">←</button>
@@ -390,13 +408,13 @@
         <button class="dev-cat-tab" data-dcat="color">Color</button>
         <button class="dev-cat-tab" data-dcat="effects">Effects</button>
         <button class="dev-cat-tab" data-dcat="crop">Optics</button>
-        <button class="dev-mini-btn" id="dev-toggle-reorder" title="Enable/Disable drag-to-reorder panels and tabs" style="flex:0 0 auto;padding:2px 6px;">⇅</button>
-        <button class="dev-mini-btn" id="dev-reset-card-order" title="Reset default tool order and column layout" style="flex:0 0 auto;padding:2px 5px;display:none;">↺</button>
+        <button class="dev-mini-btn" id="dev-toggle-reorder" title="Reorder top category tabs" style="flex:0 0 auto;padding:2px 6px;">⇅</button>
+        <button class="dev-mini-btn" id="dev-reset-card-order" title="Reset default tool order and column layout" style="flex:0 0 auto;padding:2px 5px;">↺</button>
       </div>
 
       <div class="dev-tools-scroll" id="dev-tools-scroll">
-        <!-- SCOPES LIVE COLOR SCOPES (ISTOGRAMMA · WAVEFORM · RGB PARADE · VECTORSCOPE) -->
-        <div class="dev-card" data-dsec="tone">
+        <!-- SCOPES LIVE COLOR SCOPES (ISTOGRAMMA · WAVEFORM · RGB PARADE · VECTORSCOPE — SEMPRE IN ALTO DI DEFAULT IN OGNI TAB) -->
+        <div class="dev-card" data-dsec="tone" data-card-id="card-scopes" data-always-visible="1">
           <div class="dev-card-head">
             <span>Scopes</span>
             <span class="dev-hist-readout" id="dev-hist-readout">RGB Live</span>
@@ -412,8 +430,8 @@
           </div>
         </div>
 
-        <!-- LIVELLI & MASCHERE -->
-        <div class="dev-card" data-dsec="layers">
+        <!-- LIVELLI & MASCHERE (SEMPRE IN ALTO SOTTO L'ISTOGRAMMA DI DEFAULT IN OGNI TAB) -->
+        <div class="dev-card" data-dsec="layers" data-card-id="card-layers" data-always-visible="1">
           <div class="dev-card-head">
             <span>Layers &amp; Masks</span>
             <div class="dev-head-actions">
@@ -1154,11 +1172,11 @@
 
   <!-- ==================== TETHER & LIVE VIEW STUDIO WORKSPACE ==================== -->
   <div class="tether-workspace" id="tether-workspace" style="display:none;">
-    <!-- COLONNA SINISTRA: ESPOSIZIONE, FOTOCAMERA LCD, FUOCO, IMPOSTAZIONI, DESTINAZIONE -->
+    <!-- COLONNA SINISTRA: ESPOSIZIONE (#1), LIVELLI ATTIVI (#2), FOTOCAMERA LCD, FUOCO, IMPOSTAZIONI, DESTINAZIONE -->
     <aside class="dev-tools-panel tether-left-col" id="tether-tools-panel">
-      <div class="dev-tools-scroll">
+      <div class="dev-tools-scroll" id="tether-left-scroll">
         <!-- VALUTAZIONE ESPOSIZIONE (ISTOGRAMMA RGB LIVE + BARRA EV) -->
-        <div class="dev-card">
+        <div class="dev-card" data-card-id="tether-exposure">
           <div class="dev-card-head">
             <span>Exposure Evaluation</span>
             <span class="dev-hist-readout" id="tether-exp-readout">Live</span>
@@ -1174,8 +1192,22 @@
           </div>
         </div>
 
+        <!-- LIVELLI ATTIVI (SEMPRE SOTTO L'ISTOGRAMMA DI DEFAULT, RIORDINABILE VIA DRAG & DROP) -->
+        <div class="dev-card" data-card-id="tether-layers">
+          <div class="dev-card-head">
+            <span>Layers &amp; Masks</span>
+            <div class="dev-head-actions">
+              <button class="dev-mini-btn" id="tether-add-layer-btn" title="Add adjustment layer to active image">+ Layer</button>
+              <button class="dev-mini-btn" id="tether-layers-open-dev" title="Open active image &amp; layer in Develop">Develop ↗</button>
+            </div>
+          </div>
+          <div class="dev-card-body">
+            <div class="tether-layers-list" id="tether-layers-list"></div>
+          </div>
+        </div>
+
         <!-- FOTOCAMERA (CONNESSIONE USB PTP + DISPLAY LCD + SCATTO + LIVE VIEW) -->
-        <div class="dev-card">
+        <div class="dev-card" data-card-id="tether-camera">
           <div class="dev-card-head">
             <span>Camera</span>
             <span class="dev-sidecar-badge" id="tether-cam-badge">Disconnected</span>
@@ -1423,9 +1455,9 @@
 
     <!-- COLONNA DESTRA: NAVIGATORE LIVE VIEW, COMANDI, GRIGLIA A COLORI & SOVRAPPOSIZIONE -->
     <aside class="dev-tools-panel tether-right-col" id="tether-right-panel">
-      <div class="dev-tools-scroll">
+      <div class="dev-tools-scroll" id="tether-right-scroll">
         <!-- NAVIGATORE LIVE VIEW -->
-        <div class="dev-card">
+        <div class="dev-card" data-card-id="tether-navigator">
           <div class="dev-card-head">
             <span>Live View Navigator</span>
             <button class="dev-mini-btn" id="tether-nav-fit" title="Fit view">Fit</button>

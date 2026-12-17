@@ -225,6 +225,9 @@
     // Avvia SEMPRE dal disco principale del sistema (senza sovrascrivere lastPath finché l'utente non naviga!)
     await navigateTo(sysDrive, true, { noSaveLast: true });
 
+    // Notifica il Workspace Manager che /api/info e i volumi sono pronti (per applicare eventuale area di lavoro di avvio)
+    window.dispatchEvent(new CustomEvent("bagbridge:ready", { detail: { info: state.info } }));
+
     window.addEventListener("bagbridge:langchange", () => {
       applyOsAppearance(state.info.platform);
       buildStaticLabelControls();
@@ -2891,6 +2894,50 @@
     showToast: (msg, ms) => showToast(msg, ms),
     navigateTo: (path, pushHistory = true) => (path ? navigateTo(path, pushHistory) : Promise.resolve()),
     refreshFolder: () => (state.currentPath ? navigateTo(state.currentPath, false) : Promise.resolve()),
+    getTheme: () => state.theme || "dark",
+    applyTheme: (mode) => applyTheme(mode),
+    getLibraryLayout: () => {
+      const rootStyle = getComputedStyle(document.documentElement);
+      return {
+        leftW: parseInt(rootStyle.getPropertyValue("--left-w"), 10) || 278,
+        rightW: parseInt(rootStyle.getPropertyValue("--right-w"), 10) || 306,
+        viewMode: state.viewMode || "grid",
+        thumbSize: Number($("#zoom-slider")?.value || 200),
+        sortBy: state.sortBy || "name",
+        sortAsc: state.sortAsc !== false,
+      };
+    },
+    applyLibraryLayout: (cfg = {}) => {
+      if (cfg.leftW && cfg.leftW >= 210 && cfg.leftW <= 480) {
+        document.documentElement.style.setProperty("--left-w", cfg.leftW + "px");
+        try { localStorage.setItem("bagbridge_left_w", String(cfg.leftW)); } catch (_) {}
+      }
+      if (cfg.rightW && cfg.rightW >= 220 && cfg.rightW <= 520) {
+        document.documentElement.style.setProperty("--right-w", cfg.rightW + "px");
+        try { localStorage.setItem("bagbridge_right_w", String(cfg.rightW)); } catch (_) {}
+      }
+      if (cfg.thumbSize) {
+        const sz = Math.max(120, Math.min(340, Number(cfg.thumbSize)));
+        const sl = $("#zoom-slider");
+        if (sl) sl.value = String(sz);
+        applyZoomSizes(sz);
+      }
+      if (cfg.sortBy) {
+        state.sortBy = cfg.sortBy;
+        const ss = $("#sort-select");
+        if (ss) ss.value = cfg.sortBy;
+      }
+      if (typeof cfg.sortAsc === "boolean") {
+        state.sortAsc = cfg.sortAsc;
+        const sd = $("#btn-sort-dir");
+        if (sd) sd.textContent = state.sortAsc ? "↓" : "↑";
+      }
+      if (cfg.viewMode && ["grid", "filmstrip", "list"].includes(cfg.viewMode)) {
+        state.viewMode = cfg.viewMode;
+        $$("[data-vmode]").forEach((x) => x.classList.toggle("active", x.dataset.vmode === state.viewMode));
+      }
+      try { applyFiltersAndRender(); } catch (_) {}
+    },
     refreshItemThumb: (path, devMtime, hasDev = null) => {
       const key = normPathKey(path);
       const it = (state.items || []).find((x) => normPathKey(x.path) === key);

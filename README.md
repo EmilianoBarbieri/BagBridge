@@ -6,13 +6,13 @@
   <p><em>Da un fotografo per fotografi — Sviluppo RAW GPU non distruttivo, DAM visivo, Maschere AI 100% offline e Tethering USB PTP, 100% Open Source</em></p>
 
   <p>
-    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.1-beta/BagBridge_Mac_ARM_v2.22.1_beta.dmg"><img src="https://img.shields.io/badge/Download-Mac%20ARM64%20%28Most%20Stable%29-10B981?style=for-the-badge&logo=apple" alt="Download Mac ARM64" /></a>
-    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.1-beta/BagBridge_Mac_INTEL_v2.22.1_beta.dmg"><img src="https://img.shields.io/badge/Download-Mac%20Intel%20%28Early%20Beta%29-F59E0B?style=for-the-badge&logo=apple" alt="Download Mac Intel" /></a>
-    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.1-beta/BagBridge_Windows_11_v2.22.1_Early_Experimental.zip"><img src="https://img.shields.io/badge/Download-Windows%2011%20ZIP%20%28Experimental%29-F59E0B?style=for-the-badge&logo=windows" alt="Download Windows 11 ZIP" /></a>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.3-beta/BagBridge_Mac_ARM_v2.22.3_beta.dmg"><img src="https://img.shields.io/badge/Download-Mac%20ARM64%20%28Most%20Stable%29-10B981?style=for-the-badge&logo=apple" alt="Download Mac ARM64" /></a>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.3-beta/BagBridge_Mac_INTEL_v2.22.3_beta.dmg"><img src="https://img.shields.io/badge/Download-Mac%20Intel%20%28Early%20Beta%29-F59E0B?style=for-the-badge&logo=apple" alt="Download Mac Intel" /></a>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.3-beta/BagBridge_Windows_11_v2.22.3_Standalone.zip"><img src="https://img.shields.io/badge/Download-Windows%2011%20Standalone%20ZIP-0EA5E9?style=for-the-badge&logo=windows" alt="Download Windows 11 Standalone ZIP" /></a>
   </p>
   <p>
     <a href="https://emilianobarbieri.github.io/BagBridge/"><img src="https://img.shields.io/badge/Website-GitHub%20Pages-0EA5E9?style=for-the-badge" alt="Website" /></a>
-    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases"><img src="https://img.shields.io/badge/Releases-v2.22.1--beta-3B82F6?style=for-the-badge" alt="Releases" /></a>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases"><img src="https://img.shields.io/badge/Releases-v2.22.3--beta-3B82F6?style=for-the-badge" alt="Releases" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6366F1?style=for-the-badge" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Workflow-Sidecar--Only-38BDF8?style=for-the-badge" alt="Sidecar-Only" />
   </p>
@@ -32,11 +32,11 @@ Every edit, layer mask, high-resolution preview, and rendered library thumbnail 
 
 > **Important note on development maturity:** BagBridge is primarily developed and tested on **macOS Apple Silicon (`arm64`)**. The **macOS Intel** and **Windows 11** builds are currently at an earlier stage of development and have received less real-world testing.
 
-| Platform | Status | Direct Download (`v2.22.1-beta`) | Notes |
+| Platform | Status | Direct Download (`v2.22.3-beta`) | Notes |
 |---|---|---|---|
-| **macOS Apple Silicon (`arm64`)** | **Most Stable (Recommended)** | [**`BagBridge_Mac_ARM_v2.22.1_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.1-beta/BagBridge_Mac_ARM_v2.22.1_beta.dmg) *(421.7 MB)* | Primary development and daily field-testing platform. Self-contained `.dmg` with native RAW, Tether & AI engines + bundled models. |
-| **macOS Intel (`x86_64`, macOS 12+)** | **Early Beta** | [**`BagBridge_Mac_INTEL_v2.22.1_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.1-beta/BagBridge_Mac_INTEL_v2.22.1_beta.dmg) *(420.4 MB)* | Earlier stage of development with less field testing than Apple Silicon. Built for WebGL 1.0 compatibility; bug reports welcome. |
-| **Windows 11 (`x64`)** | **Early / Experimental** | [**`BagBridge_Windows_11_v2.22.1_Early_Experimental.zip`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.1-beta/BagBridge_Windows_11_v2.22.1_Early_Experimental.zip) *(391.7 MB)* | Earliest stage of development — portable ZIP with bundled AI models & 1-click dependency script (`README_WINDOWS.txt` inside). |
+| **macOS Apple Silicon (`arm64`)** | **Most Stable (Recommended)** | [**`BagBridge_Mac_ARM_v2.22.3_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.3-beta/BagBridge_Mac_ARM_v2.22.3_beta.dmg) *(~422 MB)* | Primary development and daily field-testing platform. Self-contained `.dmg` with native RAW, Tether & AI engines + bundled CPython 3.11 + ONNX models. |
+| **macOS Intel (`x86_64`, macOS 12+)** | **Early Beta** | [**`BagBridge_Mac_INTEL_v2.22.3_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.3-beta/BagBridge_Mac_INTEL_v2.22.3_beta.dmg) *(~420 MB)* | Earlier stage of development with less field testing than Apple Silicon. Self-contained `x86_64` `.dmg` with bundled CPython 3.11 for WebGL 1.0 compatibility. |
+| **Windows 11 (`x64`)** | **Beta (All-in-One Standalone)** | [**`BagBridge_Windows_11_v2.22.3_Standalone.zip`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.3-beta/BagBridge_Windows_11_v2.22.3_Standalone.zip) *(476.7 MB)* | **Zero setup required!** Self-contained native `BagBridge.exe` with bundled CPython 3.11, DirectML GPU AI (NVIDIA/AMD/Intel), LibRaw, HEIC/AVIF, PDFium & all 4 offline ONNX models. Extract anywhere & double-click `BagBridge.exe`. |
 
 ---
 
@@ -84,7 +84,9 @@ Every edit, layer mask, high-resolution preview, and rendered library thumbnail 
 - **Modular Studio Workspace, Bilingual UI (`EN | IT`) & 3 Themes**:
   - **English-first interface** with live top-bar **`EN | IT`** instant language switch (`ui/i18n.js`)
   - **Full Black OLED** (`#000000`), **Cool Studio Gray**, and **Light** themes
-  - Reorderable tool cards & category tabs, floating panels (`❐`), left secondary tool dock (`◧`), and multi-image **Side-by-Side Compare** view.
+  - **Pinned-by-Default Scopes & Layers**: Histogram/Exposure (#1) and Layers & Masks (#2) stay at the top of every tool column and category tab across Develop and Tether by default so exposure and active layer selection are always visible — while remaining 100% freely draggable and reorderable!
+  - **Full Workspace Manager (`Workspace ▾`)**: Set any customized layout as your **Startup Workspace**, **Save / Load** named studio workspaces, **Export & Import** portable **`.bagworkspace.json`** files across macOS and Windows workstations, or **Reset to Default Workspace** in 1 click.
+  - Always-draggable tool panels via visible 6-dot tactile grip handles (drag directly to reorder across columns with live cyan insertion bar, detach to float on canvas, or redock to original slot), reorderable category tabs, and multi-image **Side-by-Side Compare** view.
 
 ### 3. Native USB PTP Tethering & Live View
 - **Native USB PTP Engine (`BagBridgeTether`)**: Direct USB camera control via `ImageCaptureCore.framework` on macOS (verified live on Sony Alpha `ILCE-7RM2` with full 42 MP `.ARW` transfer; supports Sony, Nikon, Canon EOS, Fujifilm) + universal **Hot Folder** fallback on macOS & Windows.
@@ -95,13 +97,13 @@ Every edit, layer mask, high-resolution preview, and rendered library thumbnail 
 
 ## Quick Start
 
-### Prebuilt Installers (Direct Downloads · `v2.22.1-beta`)
+### Prebuilt Installers (Direct Downloads · `v2.22.3-beta`)
 Download directly below or browse the **[Releases](https://github.com/EmilianoBarbieri/BagBridge/releases)** page:
-- **macOS Apple Silicon (`arm64`) — Most Stable**: [**`BagBridge_Mac_ARM_v2.22.1_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.1-beta/BagBridge_Mac_ARM_v2.22.1_beta.dmg) *(self-contained `.app` bundle including native engines & AI models)*
-- **macOS Intel (`x86_64`, macOS 12+) — Early Beta**: [**`BagBridge_Mac_INTEL_v2.22.1_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.1-beta/BagBridge_Mac_INTEL_v2.22.1_beta.dmg) *(less tested than Apple Silicon)*
-- **Windows 11 (`x64`) — Early / Experimental**: [**`BagBridge_Windows_11_v2.22.1_Early_Experimental.zip`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.1-beta/BagBridge_Windows_11_v2.22.1_Early_Experimental.zip) *(extract, run `1_Install_Dependencies.bat` once, then double-click `Avvia_BagBridge_Windows.bat`)*.
+- **macOS Apple Silicon (`arm64`) — Most Stable**: [**`BagBridge_Mac_ARM_v2.22.3_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.3-beta/BagBridge_Mac_ARM_v2.22.3_beta.dmg) *(self-contained `.app` bundle including native engines, CPython 3.11 & AI models)*
+- **macOS Intel (`x86_64`, macOS 12+) — Early Beta**: [**`BagBridge_Mac_INTEL_v2.22.3_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.3-beta/BagBridge_Mac_INTEL_v2.22.3_beta.dmg) *(self-contained `x86_64` bundle with CPython 3.11)*
+- **Windows 11 (`x64`) — All-in-One Standalone**: [**`BagBridge_Windows_11_v2.22.3_Standalone.zip`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.22.3-beta/BagBridge_Windows_11_v2.22.3_Standalone.zip) *(extract anywhere and double-click `BagBridge.exe` — zero Python installation or pip scripts required!)*
 
-> **Zero-dependency macOS bundles:** Starting with `v2.22.1`, both macOS `.dmg` installers bundle a standalone **CPython 3.11** runtime (PSF-2.0) — no Python, Homebrew, or Xcode Command Line Tools required.
+> **Zero-dependency bundles on macOS & Windows:** Both macOS `.dmg` installers and the Windows 11 Standalone ZIP bundle an isolated **CPython 3.11** runtime (PSF-2.0) — no system Python, Homebrew, Xcode Command Line Tools, or `pip` setup required.
 > **macOS Gatekeeper first-launch note:** Because this open-source beta is ad-hoc signed (not yet Apple-notarized), if macOS reports that `BagBridge.app` cannot be verified or appears damaged after dragging it to `Applications`, run once in Terminal:
 > ```bash
 > xattr -cr /Applications/BagBridge.app

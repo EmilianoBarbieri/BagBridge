@@ -90,7 +90,7 @@ from metadata_engine import (
 from pro_formats import discover_external_editors, open_file_in_external_editor
 from tether_engine import TETHER
 
-APP_VERSION = "2.22.1"
+APP_VERSION = "2.22.3"
 _META_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bb_meta")
 APP_DIR = Path(__file__).resolve().parent
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -145,6 +145,8 @@ class BagBridgeState:
             "exportRecipes": list(DEFAULT_EXPORT_RECIPES),
             "previewSize": DEFAULT_PREVIEW_SIZE,
             "previewDefaultVer": 2,
+            "workspaces": [],
+            "startupWorkspace": None,
         }
         if self.prefs_file.is_file():
             try:
@@ -764,6 +766,16 @@ def make_handler(state: BagBridgeState):
                     "canUndoRename": len(state.last_rename_batch) > 0,
                     "renamePresets": DEFAULT_RENAME_PRESETS + list(state.prefs.get("renamePresets") or []),
                     "exportRecipes": list(state.prefs.get("exportRecipes") or DEFAULT_EXPORT_RECIPES),
+                    "workspaces": list(state.prefs.get("workspaces") or []),
+                    "startupWorkspace": state.prefs.get("startupWorkspace"),
+                })
+                return
+
+            if path == "/api/workspaces/list":
+                self._send_json({
+                    "ok": True,
+                    "workspaces": list(state.prefs.get("workspaces") or []),
+                    "startupWorkspace": state.prefs.get("startupWorkspace"),
                 })
                 return
 
@@ -1546,6 +1558,85 @@ def make_handler(state: BagBridgeState):
                     self._send_json({
                         "ok": True,
                         "presets": DEFAULT_RENAME_PRESETS + list(state.prefs.get("renamePresets") or []),
+                    })
+                    return
+
+                if path == "/api/workspaces/save":
+                    ws_in = body.get("workspace") or body
+                    wname = str(ws_in.get("name") or "").strip()
+                    layout = ws_in.get("layout")
+                    if not wname or not isinstance(layout, dict):
+                        self._send_json({"ok": False, "error": "Invalid workspace name or layout."}, status=400)
+                        return
+                    wid = str(ws_in.get("id") or f"ws_{uuid.uuid4().hex[:8]}").strip()
+                    rec = {
+                        "id": wid,
+                        "name": wname,
+                        "updatedAt": dt.datetime.now().isoformat(timespec="seconds"),
+                        "layout": layout,
+                    }
+                    set_startup = bool(body.get("setStartup", False))
+                    with state.lock:
+                        cur = [
+                            w for w in (state.prefs.get("workspaces") or [])
+                            if w.get("id") != wid and str(w.get("name", "")).lower() != wname.lower()
+                        ]
+                        cur.append(rec)
+                        state.prefs["workspaces"] = cur
+                        if set_startup:
+                            state.prefs["startupWorkspace"] = {"id": wid, "name": wname, "layout": layout}
+                        state.save_prefs()
+                    self._send_json({
+                        "ok": True,
+                        "workspace": rec,
+                        "workspaces": list(state.prefs.get("workspaces") or []),
+                        "startupWorkspace": state.prefs.get("startupWorkspace"),
+                    })
+                    return
+
+                if path == "/api/workspaces/delete":
+                    wid = str(body.get("id") or "").strip()
+                    wname = str(body.get("name") or "").strip().lower()
+                    with state.lock:
+                        def _matches(w: dict) -> bool:
+                            if wid and str(w.get("id") or "").strip() == wid:
+                                return True
+                            if wname and str(w.get("name") or "").strip().lower() == wname:
+                                return True
+                            return False
+                        state.prefs["workspaces"] = [
+                            w for w in (state.prefs.get("workspaces") or []) if not _matches(w)
+                        ]
+                        cur_st = state.prefs.get("startupWorkspace")
+                        if isinstance(cur_st, dict) and _matches(cur_st):
+                            state.prefs["startupWorkspace"] = None
+                        state.save_prefs()
+                    self._send_json({
+                        "ok": True,
+                        "workspaces": list(state.prefs.get("workspaces") or []),
+                        "startupWorkspace": state.prefs.get("startupWorkspace"),
+                    })
+                    return
+
+                if path == "/api/workspaces/set-startup":
+                    startup = body.get("startupWorkspace")
+                    with state.lock:
+                        if startup is None:
+                            state.prefs["startupWorkspace"] = None
+                        elif isinstance(startup, dict) and isinstance(startup.get("layout"), dict):
+                            state.prefs["startupWorkspace"] = {
+                                "id": str(startup.get("id") or "__custom_startup__"),
+                                "name": str(startup.get("name") or "Custom Startup"),
+                                "updatedAt": dt.datetime.now().isoformat(timespec="seconds"),
+                                "layout": startup["layout"],
+                            }
+                        else:
+                            self._send_json({"ok": False, "error": "Invalid startup workspace payload."}, status=400)
+                            return
+                        state.save_prefs()
+                    self._send_json({
+                        "ok": True,
+                        "startupWorkspace": state.prefs.get("startupWorkspace"),
                     })
                     return
 
