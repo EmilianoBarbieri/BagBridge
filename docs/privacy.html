@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BagBridge — Privacy Policy</title>
+  <link rel="icon" type="image/png" href="icon_512.png" />
+  <style>
+    :root { --bg:#000000; --card:#0C0C10; --border:rgba(255,255,255,0.10); --text:#F4F4F6; --muted:#9CA3AF; --accent:#38BDF8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif; line-height:1.65; padding:48px 20px; }
+    main { max-width:760px; margin:0 auto; background:var(--card); border:1px solid var(--border); border-radius:14px; padding:36px 34px; }
+    h1 { font-size:28px; margin-bottom:6px; }
+    .sub { color:var(--muted); font-size:13.5px; margin-bottom:26px; }
+    h2 { font-size:17px; margin:22px 0 8px; color:#FFFFFF; }
+    p, li { color:#D4D4D8; font-size:14.5px; }
+    ul { padding-left:20px; margin-top:6px; display:flex; flex-direction:column; gap:6px; }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    footer { margin-top:28px; padding-top:16px; border-top:1px solid var(--border); font-size:13px; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>BagBridge — Privacy Policy</h1>
+    <div class="sub">Last updated: December 17, 2026 · Publisher: Emiliano Barbieri</div>
+
+    <p><strong>BagBridge</strong> is a 100% offline, open-source photography studio application (MIT License). Your photos, edits, and personal data never leave your device.</p>
+
+    <h2>1. Data Collection</h2>
+    <ul>
+      <li><strong>Zero personal data collected:</strong> BagBridge does not collect, store, transmit, or sell any personal information, usage telemetry, analytics, crash reports, or device identifiers.</li>
+      <li><strong>Zero cloud uploads:</strong> All RAW image processing, color grading, AI masking (BiRefNet, SAM, SkySeg), metadata indexing, and camera tethering run 100% locally on your computer.</li>
+      <li><strong>No account or internet required:</strong> BagBridge operates completely offline using a local loopback interface (<code>127.0.0.1</code>) strictly confined to your machine.</li>
+    </ul>
+
+    <h2>2. Local Files &amp; Storage</h2>
+    <ul>
+      <li>BagBridge reads folders and photo files that you explicitly open or choose in the Library, Develop, or Tether workspaces.</li>
+      <li>Original RAW and image files are never modified. Non-destructive edits, masks, and caches are saved locally inside a <code>BagBridge/</code> subfolder next to your images and in your local application data folder (<code>%LOCALAPPDATA%\BagBridge</code> on Windows, <code>~/Library/Application Support/BagBridge</code> on macOS).</li>
+    </ul>
+
+    <h2>3. Third-Party Services</h2>
+    <p>BagBridge integrates no third-party tracking SDKs, advertising networks, or external APIs.</p>
+
+    <h2>4. Open Source &amp; Contact</h2>
+    <p>BagBridge's full source code is publicly auditable on GitHub: <a href="https://github.com/EmilianoBarbieri/BagBridge">github.com/EmilianoBarbieri/BagBridge</a>. For any privacy question or support request, please open an issue on the repository.</p>
+
+    <footer>
+      <a href="index.html">← Back to BagBridge Homepage</a>
+    </footer>
+  </main>
+</body>
+</html>

@@ -109,6 +109,8 @@ Download directly below or browse the **[Releases](https://github.com/EmilianoBa
 > xattr -cr /Applications/BagBridge.app
 > ```
 
+> **Windows 11 Smart App Control note:** Because the GitHub ZIP contains an unsigned `BagBridge.exe`, Windows 11 systems with *Smart App Control* set to Enforced may block `BagBridge.exe`. While the official Microsoft Store release (`9NL5H0NXS5MK`) is in review, you can run BagBridge cleanly under Smart App Control by installing signed Python 3.11+ from the Microsoft Store or python.org and running `python app\app.py` (see *Running from Source* below).
+
 ### Running from Source
 
 #### 1. Clone the repository
