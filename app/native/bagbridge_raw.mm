@@ -21,12 +21,19 @@
 #include <cmath>
 
 static CIImage *loadFullDemosaicRAW(NSURL *url) {
-    // Usa CoreImage RAW decoder (vero demosaic dal sensore, MAI il thumbnail embedded!)
+    // CoreImage RAW full-sensor demosaic (NEVER embedded low-res JPEG!).
+    // Disables aggressive Apple default sharpening & luma NR so Fuji X-Trans sensors
+    // remain artifact-free (no "watercolor worms") and fine grain stays authentic,
+    // leaving sharpening & luminance/chroma denoise to BagBridge's non-destructive GPU pipeline.
     NSDictionary *opts = @{
         kCIInputAllowDraftModeKey: @NO,
         kCIInputEnableVendorLensCorrectionKey: @YES,
         kCIInputBoostKey: @(1.0),
-        kCIInputBoostShadowAmountKey: @(0.15),
+        kCIInputBoostShadowAmountKey: @(0.12),
+        kCIInputNoiseReductionAmountKey: @(0.0),
+        kCIInputLuminanceNoiseReductionAmountKey: @(0.0),
+        kCIInputNoiseReductionSharpnessAmountKey: @(0.0),
+        kCIInputColorNoiseReductionAmountKey: @(0.22),
     };
     CIFilter *rawFilter = [CIFilter filterWithImageURL:url options:opts];
     if (rawFilter && rawFilter.outputImage) {

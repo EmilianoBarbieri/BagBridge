@@ -120,12 +120,12 @@
                 keyEquivalent:@"q"];
     [appMenuItem setSubmenu:appMenu];
 
-    // Edit Menu (essential for Copy/Paste/Select All inside WKWebView)
+    // Edit Menu (Undo/Redo routed to BagBridgeDevelop when not editing text, plus Copy/Paste/Select All)
     NSMenuItem *editMenuItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:editMenuItem];
     NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
-    [editMenu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
-    NSMenuItem *redoItem = [editMenu addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    [editMenu addItemWithTitle:@"Undo" action:@selector(performBagBridgeUndo:) keyEquivalent:@"z"];
+    NSMenuItem *redoItem = [editMenu addItemWithTitle:@"Redo" action:@selector(performBagBridgeRedo:) keyEquivalent:@"Z"];
     redoItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     [editMenu addItem:[NSMenuItem separatorItem]];
     [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
@@ -174,6 +174,26 @@
 
 - (void)toggleRemoteLiveView:(id)sender {
     [self.webView evaluateJavaScript:@"window.BagBridgeTether && window.BagBridgeTether.toggleLiveView && window.BagBridgeTether.toggleLiveView();" completionHandler:nil];
+}
+
+- (void)performBagBridgeUndo:(id)sender {
+    NSString *js = @"(function(){"
+        "var ae=document.activeElement, t=(ae&&ae.tagName||'').toLowerCase(), tp=(ae&&ae.type||'').toLowerCase();"
+        "var isTxt=(t==='textarea'||(ae&&ae.isContentEditable)||(t==='input'&&['text','search','number','password','email','url','tel'].indexOf(tp)>=0));"
+        "if(isTxt){ document.execCommand('undo'); return; }"
+        "if(window.BagBridgeDevelop && window.BagBridgeDevelop.undo){ window.BagBridgeDevelop.undo(); }"
+        "})();";
+    [self.webView evaluateJavaScript:js completionHandler:nil];
+}
+
+- (void)performBagBridgeRedo:(id)sender {
+    NSString *js = @"(function(){"
+        "var ae=document.activeElement, t=(ae&&ae.tagName||'').toLowerCase(), tp=(ae&&ae.type||'').toLowerCase();"
+        "var isTxt=(t==='textarea'||(ae&&ae.isContentEditable)||(t==='input'&&['text','search','number','password','email','url','tel'].indexOf(tp)>=0));"
+        "if(isTxt){ document.execCommand('redo'); return; }"
+        "if(window.BagBridgeDevelop && window.BagBridgeDevelop.redo){ window.BagBridgeDevelop.redo(); }"
+        "})();";
+    [self.webView evaluateJavaScript:js completionHandler:nil];
 }
 
 - (void)startPythonServer {

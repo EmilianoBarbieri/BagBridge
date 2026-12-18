@@ -58,6 +58,15 @@
     lightboxOpen: false,
     lightboxPath: "",
     lightboxZoom: false,
+    lbFit: true,
+    lbScale: 1,
+    lbPanX: 0,
+    lbPanY: 0,
+    lbZoomTool: false,
+    lbImgW: 0,
+    lbImgH: 0,
+    lbDrag: null,
+    lbScrub: null,
     notesTimer: null,
     searchTimer: null,
     inspectorPreviewPath: "",
@@ -2108,19 +2117,129 @@
     }
   }
 
-  // ==================== LIGHTBOX / QUICK PREVIEW ====================
+  // ==================== LIGHTBOX / QUICK PREVIEW (WITH CONTINUOUS ZOOM & PAN) ====================
+  function lbSliderToScale(v) {
+    const t = Math.max(0, Math.min(100, Number(v))) / 100;
+    return 0.15 * Math.pow(5.0 / 0.15, t);
+  }
+  function lbScaleToSlider(sc) {
+    const s = Math.max(0.15, Math.min(5.0, Number(sc) || 1));
+    return (Math.log(s / 0.15) / Math.log(5.0 / 0.15)) * 100;
+  }
+  function getLbFitScale() {
+    const stage = $("#lb-stage");
+    if (!stage || !state.lbImgW || !state.lbImgH) return 1;
+    const availW = Math.max(120, stage.clientWidth - 110);
+    const availH = Math.max(120, stage.clientHeight - 28);
+    return Math.min(1.0, availW / state.lbImgW, availH / state.lbImgH);
+  }
+  function clampLbPan(scale) {
+    const stage = $("#lb-stage");
+    if (!stage || !state.lbImgW || !state.lbImgH) return;
+    const dispW = state.lbImgW * scale;
+    const dispH = state.lbImgH * scale;
+    const maxX = Math.max(0, (dispW - stage.clientWidth) * 0.5 + 48);
+    const maxY = Math.max(0, (dispH - stage.clientHeight) * 0.5 + 48);
+    state.lbPanX = Math.max(-maxX, Math.min(maxX, state.lbPanX));
+    state.lbPanY = Math.max(-maxY, Math.min(maxY, state.lbPanY));
+  }
+  function applyLbZoomUi() {
+    const wrap = $("#lb-media-wrap");
+    const stage = $("#lb-stage");
+    const img = wrap?.querySelector("img");
+    const bar = $("#lb-zoom-bar");
+    if (bar) bar.style.display = img ? "inline-flex" : "none";
+    if (!img || !stage) return;
+    if (!state.lbImgW && img.naturalWidth > 0) {
+      state.lbImgW = img.naturalWidth;
+      state.lbImgH = img.naturalHeight;
+    }
+    const fit = getLbFitScale();
+    const scale = state.lbFit ? fit : state.lbScale;
+    if (state.lbFit) {
+      state.lbScale = fit;
+      state.lbPanX = 0;
+      state.lbPanY = 0;
+    } else {
+      clampLbPan(scale);
+    }
+    if (state.lbImgW > 0 && state.lbImgH > 0) {
+      img.style.width = `${state.lbImgW}px`;
+      img.style.height = `${state.lbImgH}px`;
+      img.style.maxWidth = "none";
+      img.style.maxHeight = "none";
+      img.style.transform = `translate(${state.lbPanX.toFixed(1)}px, ${state.lbPanY.toFixed(1)}px) scale(${scale.toFixed(4)})`;
+    }
+    const isZoomed = !state.lbFit && scale > fit + 0.008;
+    state.lightboxZoom = isZoomed;
+    stage.classList.toggle("lb-pannable", !state.lbZoomTool && isZoomed);
+    stage.classList.toggle("lb-zoom-tool", state.lbZoomTool);
+    const pctBtn = $("#lb-zoom-btn");
+    if (pctBtn) pctBtn.textContent = state.lbFit ? `Fit (${Math.round(scale * 100)}%)` : `${Math.round(scale * 100)}%`;
+    const sl = $("#lb-zoom-slider");
+    if (sl) sl.value = lbScaleToSlider(scale).toFixed(1);
+    $("#lb-zoom-tool")?.classList.toggle("active", state.lbZoomTool);
+    $$("[data-lbzoom]").forEach((b) => {
+      const zv = b.dataset.lbzoom;
+      b.classList.toggle("active", zv === "fit" ? state.lbFit : (!state.lbFit && Math.abs(scale - Number(zv)) < 0.04));
+    });
+  }
+  function setLbZoomAtPoint(nextScale, clientX = null, clientY = null) {
+    const stage = $("#lb-stage");
+    if (!stage || !state.lbImgW) return;
+    const fit = getLbFitScale();
+    const prevScale = state.lbFit ? fit : state.lbScale;
+    nextScale = Math.max(Math.min(0.15, fit), Math.min(5.0, nextScale));
+    if (nextScale <= fit * 1.01 && clientX === null && prevScale <= fit * 1.05) {
+      state.lbFit = true;
+      state.lbPanX = 0;
+      state.lbPanY = 0;
+      applyLbZoomUi();
+      return;
+    }
+    if (clientX !== null && clientY !== null) {
+      const r = stage.getBoundingClientRect();
+      const mx = clientX - (r.left + r.width * 0.5);
+      const my = clientY - (r.top + r.height * 0.5);
+      const ratio = nextScale / Math.max(0.001, prevScale);
+      state.lbPanX = mx - (mx - state.lbPanX) * ratio;
+      state.lbPanY = my - (my - state.lbPanY) * ratio;
+    } else {
+      const ratio = nextScale / Math.max(0.001, prevScale);
+      state.lbPanX *= ratio;
+      state.lbPanY *= ratio;
+    }
+    state.lbFit = false;
+    state.lbScale = nextScale;
+    clampLbPan(nextScale);
+    applyLbZoomUi();
+  }
+  function resetLbView() {
+    state.lbFit = true;
+    state.lbScale = 1;
+    state.lbPanX = 0;
+    state.lbPanY = 0;
+    state.lbImgW = 0;
+    state.lbImgH = 0;
+    state.lbDrag = null;
+    state.lbScrub = null;
+  }
+
   function openLightbox(targetPath) {
     const item = state.filtered.find((x) => x.path === targetPath) || state.items.find((x) => x.path === targetPath);
     if (!item || item.isDir) return;
     state.lightboxOpen = true;
     state.lightboxPath = item.path;
     state.lightboxZoom = false;
+    resetLbView();
     $("#lightbox").style.display = "flex";
     renderLightboxCurrent();
   }
 
   function closeLightbox() {
     state.lightboxOpen = false;
+    state.lbZoomTool = false;
+    resetLbView();
     $("#lightbox").style.display = "none";
     $("#lb-media-wrap").innerHTML = "";
   }
@@ -2132,6 +2251,7 @@
     const next = filesOnly[(idx + delta + filesOnly.length) % filesOnly.length];
     state.lightboxPath = next.path;
     state.lightboxZoom = false;
+    resetLbView();
     state.selectedPaths.clear();
     state.selectedPaths.add(next.path);
     syncSelectionClasses();
@@ -2148,11 +2268,24 @@
     renderMediaInto(wrap, item, true);
     const img = wrap.querySelector("img");
     if (img) {
-      img.classList.toggle("zoom-100", state.lightboxZoom);
-      img.onclick = () => {
-        state.lightboxZoom = !state.lightboxZoom;
-        img.classList.toggle("zoom-100", state.lightboxZoom);
+      img.draggable = false;
+      const onReady = () => {
+        state.lbImgW = img.naturalWidth || img.width || 0;
+        state.lbImgH = img.naturalHeight || img.height || 0;
+        if (state.lbImgW > 0) {
+          $("#lb-meta").textContent = `${(item.ext || item.kind).toUpperCase()} · ${state.lbImgW}×${state.lbImgH} · ${formatBytes(item.size)}`;
+        }
+        applyLbZoomUi();
       };
+      if (img.complete && img.naturalWidth > 0) onReady();
+      else img.addEventListener("load", onReady, { once: true });
+      img.ondblclick = (e) => {
+        e.preventDefault();
+        if (state.lbFit) setLbZoomAtPoint(1.0, e.clientX, e.clientY);
+        else { state.lbFit = true; applyLbZoomUi(); }
+      };
+    } else {
+      applyLbZoomUi();
     }
     syncLightboxToolbar();
   }
@@ -2739,16 +2872,90 @@
       }
     };
 
-    // Lightbox controls
+    // Lightbox controls (Zoom Slider, Zoom Tool, Wheel Zoom, Click-Drag Pan)
     $("#lb-close").onclick = closeLightbox;
     $("#lb-prev").onclick = () => stepLightbox(-1);
     $("#lb-next").onclick = () => stepLightbox(1);
     $("#lb-zoom-btn").onclick = () => {
-      const img = $("#lb-media-wrap img");
-      if (!img) return;
-      state.lightboxZoom = !state.lightboxZoom;
-      img.classList.toggle("zoom-100", state.lightboxZoom);
+      if (!$("#lb-media-wrap img")) return;
+      if (state.lbFit) setLbZoomAtPoint(1.0);
+      else { state.lbFit = true; applyLbZoomUi(); }
     };
+    $("#lb-zoom-tool")?.addEventListener("click", () => {
+      state.lbZoomTool = !state.lbZoomTool;
+      applyLbZoomUi();
+    });
+    $("#lb-zoom-slider")?.addEventListener("input", (e) => setLbZoomAtPoint(lbSliderToScale(e.target.value)));
+    $("#lb-zin")?.addEventListener("click", () => setLbZoomAtPoint((state.lbFit ? getLbFitScale() : state.lbScale) * 1.25));
+    $("#lb-zout")?.addEventListener("click", () => setLbZoomAtPoint((state.lbFit ? getLbFitScale() : state.lbScale) / 1.25));
+    $$("[data-lbzoom]").forEach((btn) => btn.addEventListener("click", () => {
+      const zv = btn.dataset.lbzoom;
+      if (zv === "fit") { state.lbFit = true; state.lbPanX = 0; state.lbPanY = 0; applyLbZoomUi(); }
+      else setLbZoomAtPoint(Number(zv));
+    }));
+
+    const lbStage = $("#lb-stage");
+    lbStage?.addEventListener("wheel", (e) => {
+      if (!state.lightboxOpen || !$("#lb-media-wrap img")) return;
+      e.preventDefault();
+      const cur = state.lbFit ? getLbFitScale() : state.lbScale;
+      const dy = Math.max(-140, Math.min(140, e.deltaY));
+      setLbZoomAtPoint(cur * Math.exp(-dy * 0.0022), e.clientX, e.clientY);
+    }, { passive: false });
+
+    lbStage?.addEventListener("mousedown", (e) => {
+      if (!state.lightboxOpen || !$("#lb-media-wrap img")) return;
+      if (e.target.closest(".lb-nav")) return;
+      if (e.button !== 0 && e.button !== 1) return;
+      e.preventDefault();
+      if (state.lbZoomTool && e.button === 0) {
+        state.lbScrub = {
+          startX: e.clientX,
+          startY: e.clientY,
+          startScale: state.lbFit ? getLbFitScale() : state.lbScale,
+          alt: e.altKey,
+          moved: false,
+        };
+        return;
+      }
+      const fit = getLbFitScale();
+      const sc = state.lbFit ? fit : state.lbScale;
+      if (e.button === 1 || (!state.lbFit && sc > fit + 0.008)) {
+        state.lbDrag = { startX: e.clientX, startY: e.clientY, ox: state.lbPanX, oy: state.lbPanY };
+        lbStage.classList.add("lb-panning");
+      }
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (state.lbScrub) {
+        const dx = e.clientX - state.lbScrub.startX;
+        if (Math.abs(dx) > 4) state.lbScrub.moved = true;
+        if (state.lbScrub.moved) {
+          setLbZoomAtPoint(state.lbScrub.startScale * Math.exp(dx * 0.0085), state.lbScrub.startX, state.lbScrub.startY);
+        }
+        return;
+      }
+      if (!state.lbDrag) return;
+      state.lbPanX = state.lbDrag.ox + (e.clientX - state.lbDrag.startX);
+      state.lbPanY = state.lbDrag.oy + (e.clientY - state.lbDrag.startY);
+      applyLbZoomUi();
+    });
+    window.addEventListener("mouseup", () => {
+      if (state.lbScrub) {
+        const sc = state.lbScrub;
+        state.lbScrub = null;
+        if (!sc.moved) {
+          setLbZoomAtPoint(sc.startScale * (sc.alt ? 1 / 1.25 : 1.25), sc.startX, sc.startY);
+        }
+      }
+      if (state.lbDrag) {
+        state.lbDrag = null;
+        lbStage?.classList.remove("lb-panning");
+      }
+    });
+    window.addEventListener("resize", () => {
+      if (state.lightboxOpen) applyLbZoomUi();
+    });
+
     $("#lb-open-os").onclick = () => { if (state.lightboxPath) apiPost("/api/open-default", { path: state.lightboxPath }); };
     $$("[data-lbrate]").forEach((b) => {
       b.onclick = () => { if (state.lightboxPath) applyMetadataUpdate([state.lightboxPath], { rating: Number(b.dataset.lbrate) }); };
@@ -2800,6 +3007,11 @@
       if (state.lightboxOpen) {
         if (e.key === "ArrowRight") { e.preventDefault(); stepLightbox(1); return; }
         if (e.key === "ArrowLeft") { e.preventDefault(); stepLightbox(-1); return; }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === "+" || e.key === "=") { e.preventDefault(); setLbZoomAtPoint((state.lbFit ? getLbFitScale() : state.lbScale) * 1.25); return; }
+          if (e.key === "-") { e.preventDefault(); setLbZoomAtPoint((state.lbFit ? getLbFitScale() : state.lbScale) / 1.25); return; }
+          if (e.key.toLowerCase() === "z") { e.preventDefault(); state.lbZoomTool = !state.lbZoomTool; applyLbZoomUi(); return; }
+        }
       }
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
@@ -2887,6 +3099,13 @@
 
   window.BagBridgeAPI = {
     getState: () => state,
+    isLightboxOpen: () => Boolean(state.lightboxOpen),
+    stepLightboxZoom: (deltaPct) => {
+      if (!state.lightboxOpen) return;
+      if (deltaPct === 0) { state.lbFit = true; state.lbPanX = 0; state.lbPanY = 0; applyLbZoomUi(); return; }
+      const curPct = Math.round((state.lbFit ? getLbFitScale() : state.lbScale) * 100);
+      setLbZoomAtPoint(Math.max(15, Math.min(500, curPct + deltaPct)) / 100);
+    },
     getFilteredItems: () => state.filtered || [],
     getSelectedItems: () => getSelectedItems(),
     getCurrentPath: () => state.currentPath || "",

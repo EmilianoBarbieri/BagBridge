@@ -284,6 +284,7 @@
       clarity: 0,
       structure: 0,
       sharpness: 0,
+      denoise: { luma: 0, lumaDetail: 50, chroma: 0, chromaDetail: 50 },
       vignette: 0,
       lumaCurve: [[0, 0], [1, 1]],
       rgbCurve: [[0, 0], [1, 1]],
@@ -457,6 +458,9 @@
     rafPending: false,
     history: [], // [{label, settings, masks: {id: dataUrl}}]
     historyIdx: -1,
+    historyRestoreSeq: 0,
+    zoomToolMode: false,
+    zoomScrubDrag: null,
     // Tether & Overlay & Live View Studio
     tetherWatchTimer: null,
     tetherKnownFiles: new Set(),
@@ -569,6 +573,10 @@
     uniform float uClarity;
     uniform float uStructure;
     uniform float uSharpness;
+    uniform float uDenoiseLuma;
+    uniform float uDenoiseLumaDet;
+    uniform float uDenoiseChroma;
+    uniform float uDenoiseChromaDet;
     uniform float uDistortion;
     uniform float uLensVig;
     uniform float uLensCa;
@@ -748,13 +756,86 @@
         p = p / wPersp;
       }
       if (abs(uDistortion) > 0.0001) {
-        vec2 rvec = vec2(p.x * uAspect, p.y);
-        float r2 = dot(rvec, rvec);
-        // Auto-scala leggera su correzione barilotto per mantenere i bordi puliti
-        float autoSc = uDistortion < 0.0 ? (1.0 / (1.0 - uDistortion * 0.14)) : 1.0;
-        p = (p * autoSc) * (1.0 + uDistortion * 0.35 * r2);
+        // Real Lensfun poly3 model calibrated 1:1 with lensfun_db.json (k in [-0.10, +0.10]):
+        // Normalized corner radius r_c = 1.0 at all 4 frame corners.
+        // Barrel correction (k < 0) auto-scales cleanly by 1/(1-k) so edges NEVER clip or produce black borders;
+        // Pincushion correction (k > 0) maps strictly inside [0, 1] at every pixel.
+        float k = uDistortion * 0.10;
+        float rMax = sqrt(0.25 * uAspect * uAspect + 0.25);
+        float autoSc = k < 0.0 ? (1.0 / (1.0 - k)) : 1.0;
+        vec2 ps = p * autoSc;
+        float rc = length(vec2(ps.x * uAspect, ps.y)) / max(0.0001, rMax);
+        float factor = 1.0 + k * (rc * rc - 1.0);
+        p = ps * factor;
       }
       return p + 0.5;
+    }
+
+    vec3 applyDenoise(vec3 c0, vec2 uv) {
+      vec3 outC = c0;
+      // 1. Edge-preserving bilateral Luminance Denoise (8-tap 2-ring kernel, WebGL 1.0 safe)
+      if (uDenoiseLuma > 0.001) {
+        float y0 = dot(outC, vec3(0.299, 0.587, 0.114));
+        float sigY = mix(0.022, 0.18, uDenoiseLuma) * mix(1.50, 0.32, uDenoiseLumaDet);
+        float inv2Sig2 = 1.0 / max(1e-5, 2.0 * sigY * sigY);
+        vec2 r1 = uTexel * mix(1.0, 1.75, uDenoiseLuma);
+        vec2 r2 = uTexel * mix(1.45, 2.55, uDenoiseLuma);
+
+        float sumY = y0;
+        float sumW = 1.0;
+
+        vec3 s; float sy; float dy; float w;
+        s = texture2D(uTex, clamp(uv + vec2(r1.x, 0.0), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); dy = sy - y0; w = 0.85 * exp(-dy * dy * inv2Sig2); sumY += sy * w; sumW += w;
+        s = texture2D(uTex, clamp(uv - vec2(r1.x, 0.0), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); dy = sy - y0; w = 0.85 * exp(-dy * dy * inv2Sig2); sumY += sy * w; sumW += w;
+        s = texture2D(uTex, clamp(uv + vec2(0.0, r1.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); dy = sy - y0; w = 0.85 * exp(-dy * dy * inv2Sig2); sumY += sy * w; sumW += w;
+        s = texture2D(uTex, clamp(uv - vec2(0.0, r1.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); dy = sy - y0; w = 0.85 * exp(-dy * dy * inv2Sig2); sumY += sy * w; sumW += w;
+
+        s = texture2D(uTex, clamp(uv + vec2(r2.x, r2.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); dy = sy - y0; w = 0.55 * exp(-dy * dy * inv2Sig2); sumY += sy * w; sumW += w;
+        s = texture2D(uTex, clamp(uv + vec2(-r2.x, r2.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); dy = sy - y0; w = 0.55 * exp(-dy * dy * inv2Sig2); sumY += sy * w; sumW += w;
+        s = texture2D(uTex, clamp(uv + vec2(r2.x, -r2.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); dy = sy - y0; w = 0.55 * exp(-dy * dy * inv2Sig2); sumY += sy * w; sumW += w;
+        s = texture2D(uTex, clamp(uv + vec2(-r2.x, -r2.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); dy = sy - y0; w = 0.55 * exp(-dy * dy * inv2Sig2); sumY += sy * w; sumW += w;
+
+        float ySmooth = sumY / max(0.0001, sumW);
+        float lumaAmt = uDenoiseLuma * mix(0.95, 0.72, uDenoiseLumaDet * 0.5);
+        float yNew = mix(y0, ySmooth, lumaAmt);
+        outC = clamp(outC + vec3(yNew - y0), 0.0, 1.0);
+      }
+
+      // 2. Edge-aware YCbCr Chroma Denoise (eliminates color blotches while keeping Luminance 100% sharp)
+      if (uDenoiseChroma > 0.001) {
+        float y0 = dot(outC, vec3(0.299, 0.587, 0.114));
+        float cb0 = outC.b - y0;
+        float cr0 = outC.r - y0;
+        float sigC = mix(0.04, 0.34, uDenoiseChroma) * mix(1.45, 0.35, uDenoiseChromaDet);
+        float sigY = mix(0.05, 0.22, 1.0 - uDenoiseChromaDet * 0.75);
+        float invC2 = 1.0 / max(1e-5, 2.0 * sigC * sigC);
+        float invY2 = 1.0 / max(1e-5, 2.0 * sigY * sigY);
+        vec2 r1 = uTexel * mix(1.8, 3.6, uDenoiseChroma);
+        vec2 r2 = uTexel * mix(2.8, 5.4, uDenoiseChroma);
+
+        float sumCb = cb0;
+        float sumCr = cr0;
+        float sumW = 1.0;
+
+        vec3 s; float sy; float scb; float scr; float dy; float dc2; float w;
+        s = texture2D(uTex, clamp(uv + vec2(r1.x, 0.0), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); scb = s.b - sy; scr = s.r - sy; dy = sy - y0; dc2 = (scb - cb0)*(scb - cb0) + (scr - cr0)*(scr - cr0); w = 0.85 * exp(-dy*dy*invY2 - dc2*invC2); sumCb += scb*w; sumCr += scr*w; sumW += w;
+        s = texture2D(uTex, clamp(uv - vec2(r1.x, 0.0), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); scb = s.b - sy; scr = s.r - sy; dy = sy - y0; dc2 = (scb - cb0)*(scb - cb0) + (scr - cr0)*(scr - cr0); w = 0.85 * exp(-dy*dy*invY2 - dc2*invC2); sumCb += scb*w; sumCr += scr*w; sumW += w;
+        s = texture2D(uTex, clamp(uv + vec2(0.0, r1.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); scb = s.b - sy; scr = s.r - sy; dy = sy - y0; dc2 = (scb - cb0)*(scb - cb0) + (scr - cr0)*(scr - cr0); w = 0.85 * exp(-dy*dy*invY2 - dc2*invC2); sumCb += scb*w; sumCr += scr*w; sumW += w;
+        s = texture2D(uTex, clamp(uv - vec2(0.0, r1.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); scb = s.b - sy; scr = s.r - sy; dy = sy - y0; dc2 = (scb - cb0)*(scb - cb0) + (scr - cr0)*(scr - cr0); w = 0.85 * exp(-dy*dy*invY2 - dc2*invC2); sumCb += scb*w; sumCr += scr*w; sumW += w;
+
+        s = texture2D(uTex, clamp(uv + vec2(r2.x, r2.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); scb = s.b - sy; scr = s.r - sy; dy = sy - y0; dc2 = (scb - cb0)*(scb - cb0) + (scr - cr0)*(scr - cr0); w = 0.60 * exp(-dy*dy*invY2 - dc2*invC2); sumCb += scb*w; sumCr += scr*w; sumW += w;
+        s = texture2D(uTex, clamp(uv + vec2(-r2.x, r2.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); scb = s.b - sy; scr = s.r - sy; dy = sy - y0; dc2 = (scb - cb0)*(scb - cb0) + (scr - cr0)*(scr - cr0); w = 0.60 * exp(-dy*dy*invY2 - dc2*invC2); sumCb += scb*w; sumCr += scr*w; sumW += w;
+        s = texture2D(uTex, clamp(uv + vec2(r2.x, -r2.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); scb = s.b - sy; scr = s.r - sy; dy = sy - y0; dc2 = (scb - cb0)*(scb - cb0) + (scr - cr0)*(scr - cr0); w = 0.60 * exp(-dy*dy*invY2 - dc2*invC2); sumCb += scb*w; sumCr += scr*w; sumW += w;
+        s = texture2D(uTex, clamp(uv + vec2(-r2.x, -r2.y), 0.0, 1.0)).rgb; sy = dot(s, vec3(0.299, 0.587, 0.114)); scb = s.b - sy; scr = s.r - sy; dy = sy - y0; dc2 = (scb - cb0)*(scb - cb0) + (scr - cr0)*(scr - cr0); w = 0.60 * exp(-dy*dy*invY2 - dc2*invC2); sumCb += scb*w; sumCr += scr*w; sumW += w;
+
+        float cbNew = mix(cb0, sumCb / max(0.0001, sumW), uDenoiseChroma * 0.96);
+        float crNew = mix(cr0, sumCr / max(0.0001, sumW), uDenoiseChroma * 0.96);
+        float nr = y0 + crNew;
+        float nb = y0 + cbNew;
+        float ng = (y0 - 0.299 * nr - 0.114 * nb) / 0.587;
+        outC = clamp(vec3(nr, ng, nb), 0.0, 1.0);
+      }
+      return outC;
     }
 
     void main() {
@@ -765,23 +846,28 @@
       }
 
       vec3 orig = texture2D(uTex, uv).rgb;
-      // Correzione Aberrazione Cromatica laterale (CA R/B radiale) in GPU
+      // Calibrated Lateral Chromatic Aberration (sub-pixel radial R/B alignment, Lensfun scale)
       if (uIsLayer < 0.5 && abs(uLensCa) > 0.0001) {
         vec2 dUv = uv - 0.5;
-        vec2 uvR = clamp(0.5 + dUv * (1.0 + uLensCa * 0.0075), 0.0, 1.0);
-        vec2 uvB = clamp(0.5 + dUv * (1.0 - uLensCa * 0.0075), 0.0, 1.0);
+        vec2 uvR = clamp(0.5 + dUv * (1.0 + uLensCa * 0.0012), 0.0, 1.0);
+        vec2 uvB = clamp(0.5 + dUv * (1.0 - uLensCa * 0.0012), 0.0, 1.0);
         orig.r = texture2D(uTex, uvR).r;
         orig.b = texture2D(uTex, uvB).b;
       }
 
+      // Edge-preserving Luminance & Chroma Noise Reduction (runs before Sharpening & Clarity!)
+      if (uDenoiseLuma > 0.001 || uDenoiseChroma > 0.001) {
+        orig = applyDenoise(orig, uv);
+      }
+
       vec3 col = srgbToLin(orig);
 
-      // Correzione Vignettatura Ottica da Profilo Lente (spazio lineare!)
+      // Calibrated Optical Vignette Recovery (normalized corner radius r2L <= 1.0 in linear light)
       if (uIsLayer < 0.5 && abs(uLensVig) > 0.0001) {
         vec2 vpL = (uv - 0.5) * 2.0;
-        float r2L = dot(vpL, vpL);
-        float gainL = 1.0 + uLensVig * (0.42 * r2L + 0.32 * r2L * r2L);
-        col *= clamp(gainL, 0.35, 2.8);
+        float r2L = dot(vpL, vpL) * 0.5;
+        float gainL = 1.0 + (uLensVig * 0.65) * (0.55 * r2L + 0.45 * r2L * r2L);
+        col *= clamp(gainL, 0.45, 2.0);
       }
 
       // 1. WB + Esposizione
@@ -1410,7 +1496,9 @@
       "uFilmCurve", "uCamEnabled", "uCamStr", "uCamM0", "uCamM1", "uCamM2", "uCamShad", "uCamHigh", "uCamTone", "uCamBwW",
       "uWbTemp", "uWbTint", "uExposure", "uContrast", "uBrightness",
       "uSaturation", "uVibrance", "uHdrHigh", "uHdrShad", "uHdrWhite", "uHdrBlack",
-      "uClarity", "uStructure", "uSharpness", "uDistortion", "uLensVig", "uLensCa", "uAngle",
+      "uClarity", "uStructure", "uSharpness",
+      "uDenoiseLuma", "uDenoiseLumaDet", "uDenoiseChroma", "uDenoiseChromaDet",
+      "uDistortion", "uLensVig", "uLensCa", "uAngle",
       "uGeoVert", "uGeoHoriz", "uGeoRot", "uGeoAspect", "uGeoScale", "uGeoOffX", "uGeoOffY",
       "uCbShad", "uCbMid", "uCbHigh", "uCbLuma",
       "uCe0", "uCe1", "uCe2", "uCe3", "uCe4", "uCe5", "uCe6", "uCe7",
@@ -1677,8 +1765,13 @@
     gl.uniform1f(u.uClarity, Number(s.clarity || 0) / 100);
     gl.uniform1f(u.uStructure, Number(s.structure || 0) / 100);
     gl.uniform1f(u.uSharpness, Number(s.sharpness || 0) / 100);
-    const lensOn = !isLayer && (s.lens?.enabled || Math.abs(Number(s.lens?.distortion || 0)) > 0.01 || Math.abs(Number(s.lens?.vignette || 0)) > 0.01 || Math.abs(Number(s.lens?.ca || 0)) > 0.01);
-    gl.uniform1f(u.uDistortion, lensOn ? (Number(s.lens?.distortion || 0) / 50) : 0);
+    const dn = s.denoise || {};
+    gl.uniform1f(u.uDenoiseLuma, Math.max(0, Math.min(1, Number(dn.luma || 0) / 100)));
+    gl.uniform1f(u.uDenoiseLumaDet, Math.max(0, Math.min(1, Number(dn.lumaDetail ?? 50) / 100)));
+    gl.uniform1f(u.uDenoiseChroma, Math.max(0, Math.min(1, Number(dn.chroma || 0) / 100)));
+    gl.uniform1f(u.uDenoiseChromaDet, Math.max(0, Math.min(1, Number(dn.chromaDetail ?? 50) / 100)));
+    const lensOn = !isLayer && Boolean(s.lens?.enabled);
+    gl.uniform1f(u.uDistortion, lensOn ? (Number(s.lens?.distortion || 0) / 100) : 0);
     gl.uniform1f(u.uLensVig, lensOn ? (Number(s.lens?.vignette || 0) / 100) : 0);
     gl.uniform1f(u.uLensCa, lensOn ? (Number(s.lens?.ca || 0) / 50) : 0);
     gl.uniform1f(u.uAngle, isLayer ? 0 : (Number(s.crop?.angle || 0) * Math.PI) / 180);
@@ -2264,8 +2357,18 @@
   }
 
   // ============================================================================
-  // UNDO / REDO & STORICO MODIFICHE (CMD/CTRL+Z + PANNELLO DESTRO)
+  // UNDO / REDO & STORICO MODIFICHE (ISTANTANEO · CMD/CTRL+Z + COLONNA SINISTRA & DESTRA)
   // ============================================================================
+  function getBaseGeometrySig(s) {
+    const c = s?.crop || {};
+    return JSON.stringify([
+      Number(c.rot90 || 0),
+      Number(c.x || 0), Number(c.y || 0), Number(c.w ?? 1), Number(c.h ?? 1),
+      String(c.aspect || "free"),
+      s?.retouch || [],
+    ]);
+  }
+
   function snapshotMasks() {
     const out = {};
     (dev.settings.layers || []).forEach((l) => {
@@ -2280,44 +2383,58 @@
     if (dev.historyIdx < dev.history.length - 1) {
       dev.history = dev.history.slice(0, dev.historyIdx + 1);
     }
+    const langNow = window.BagBridgeI18n?.getLang?.() === "it" ? "it-IT" : "en-US";
+    const niceLabel = window.BagBridgeI18n?.translateText ? window.BagBridgeI18n.translateText(String(label || "")) : String(label || "");
     dev.history.push({
-      label,
-      time: new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+      label: niceLabel || String(label || ""),
+      time: new Date().toLocaleTimeString(langNow, { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
       settings: deepClone(dev.settings),
       activeLayerId: dev.activeLayerId,
       masks: snapshotMasks(),
     });
-    if (dev.history.length > 60) dev.history.shift();
+    if (dev.history.length > 80) dev.history.shift();
     dev.historyIdx = dev.history.length - 1;
     renderHistoryPanel();
   }
 
   async function restoreHistoryIndex(idx) {
     if (idx < 0 || idx >= dev.history.length) return;
+    const seq = ++dev.historyRestoreSeq;
+    const prevBaseSig = getBaseGeometrySig(dev.settings);
+    const prevEntry = dev.history[dev.historyIdx];
     dev.historyIdx = idx;
     const entry = dev.history[idx];
     dev.settings = deepClone(entry.settings);
     dev.activeLayerId = entry.activeLayerId || null;
 
-    // Ripristina le maschere canvas dello snapshot
-    const maskPromises = Object.entries(entry.masks || {}).map(([lid, url]) => new Promise((res) => {
-      const im = new Image();
-      im.onload = () => {
-        const c = ensureLayerMaskCanvas(lid);
-        const g = c.getContext("2d");
-        g.clearRect(0, 0, MASK_RES, MASK_RES);
-        g.drawImage(im, 0, 0, MASK_RES, MASK_RES);
-        res();
-      };
-      im.onerror = res;
-      im.src = url;
-    }));
-    await Promise.all(maskPromises);
+    // Ripristina le maschere solo se effettivamente diverse dallo snapshot precedente (istantaneo per gli slider!)
+    const prevMasks = prevEntry?.masks || {};
+    const nextMasks = entry.masks || {};
+    const changedMasks = Object.entries(nextMasks).filter(([lid, url]) => prevMasks[lid] !== url);
+    if (changedMasks.length) {
+      await Promise.all(changedMasks.map(([lid, url]) => new Promise((res) => {
+        const im = new Image();
+        im.onload = () => {
+          if (seq !== dev.historyRestoreSeq) { res(); return; }
+          const c = ensureLayerMaskCanvas(lid);
+          const g = c.getContext("2d");
+          g.clearRect(0, 0, MASK_RES, MASK_RES);
+          g.drawImage(im, 0, 0, MASK_RES, MASK_RES);
+          res();
+        };
+        im.onerror = res;
+        im.src = url;
+      })));
+      if (seq !== dev.historyRestoreSeq) return;
+    }
 
-    if (dev.imgEl && dev.ctx) {
+    // Ricostruisci e ricarica baseCanvas in GPU SOLO se rot90 / ritaglio / ritocco sono cambiati (~3ms vs 2500ms!)
+    const nextBaseSig = getBaseGeometrySig(dev.settings);
+    if (dev.imgEl && dev.ctx && prevBaseSig !== nextBaseSig) {
       dev.baseCanvas = prepareOrientedBaseCanvas(dev.imgEl, dev.settings.crop?.rot90 || 0, dev.settings.crop, !dev.cropMode);
       const dim = uploadBaseToGL(dev.ctx, dev.baseCanvas, dev.settings.retouch);
       dev.imgW = dim.w; dev.imgH = dim.h;
+      applyZoomUi();
     }
     renderLayersPanel();
     syncControlsFromSettings();
@@ -2327,24 +2444,40 @@
   }
 
   function renderHistoryPanel() {
-    const list = $("#dev-history-list");
-    const cnt = $("#dev-history-count");
+    const lists = [$("#dev-history-list"), $("#dev-left-history-list")].filter(Boolean);
+    const cnts = [$("#dev-history-count"), $("#dev-left-history-count")].filter(Boolean);
     const uBtn = $("#dev-btn-undo");
     const rBtn = $("#dev-btn-redo");
-    if (uBtn) uBtn.disabled = dev.historyIdx <= 0;
-    if (rBtn) rBtn.disabled = dev.historyIdx >= dev.history.length - 1;
-    if (cnt) cnt.textContent = String(dev.history.length);
-    if (!list) return;
-    list.innerHTML = "";
-    dev.history.forEach((h, i) => {
-      const btn = document.createElement("button");
-      btn.className = "dev-hist-item" + (i === dev.historyIdx ? " active" : "") + (i > dev.historyIdx ? " future" : "");
-      btn.innerHTML = `<span>${h.label}</span><span style="font-size:9.5px;opacity:0.65;">${h.time}</span>`;
-      btn.onclick = () => restoreHistoryIndex(i);
-      list.appendChild(btn);
+    const canUndo = dev.historyIdx > 0;
+    const canRedo = dev.historyIdx >= 0 && dev.historyIdx < dev.history.length - 1;
+    const isIt = window.BagBridgeI18n?.getLang?.() === "it";
+    if (uBtn) {
+      uBtn.disabled = !canUndo;
+      const undoLbl = canUndo ? dev.history[dev.historyIdx]?.label : "";
+      uBtn.title = canUndo
+        ? (isIt ? `Annulla: ${undoLbl} (Cmd/Ctrl+Z)` : `Undo: ${undoLbl} (Cmd/Ctrl+Z)`)
+        : (isIt ? "Annulla (Cmd/Ctrl+Z)" : "Undo (Cmd/Ctrl+Z)");
+    }
+    if (rBtn) {
+      rBtn.disabled = !canRedo;
+      const redoLbl = canRedo ? dev.history[dev.historyIdx + 1]?.label : "";
+      rBtn.title = canRedo
+        ? (isIt ? `Ripristina: ${redoLbl} (Cmd/Ctrl+Shift+Z)` : `Redo: ${redoLbl} (Cmd/Ctrl+Shift+Z)`)
+        : (isIt ? "Ripristina modifica (Cmd/Ctrl+Shift+Z)" : "Redo (Cmd/Ctrl+Shift+Z)");
+    }
+    cnts.forEach((cnt) => { cnt.textContent = String(dev.history.length); });
+    lists.forEach((list) => {
+      list.innerHTML = "";
+      dev.history.forEach((h, i) => {
+        const btn = document.createElement("button");
+        btn.className = "dev-hist-item" + (i === dev.historyIdx ? " active" : "") + (i > dev.historyIdx ? " future" : "");
+        btn.innerHTML = `<span class="dev-hist-lbl">${h.label}</span><span class="dev-hist-time">${h.time}</span>`;
+        btn.onclick = () => restoreHistoryIndex(i);
+        list.appendChild(btn);
+      });
+      const act = list.querySelector(".dev-hist-item.active");
+      if (act) act.scrollIntoView({ block: "nearest" });
     });
-    const act = list.querySelector(".dev-hist-item.active");
-    if (act) act.scrollIntoView({ block: "nearest" });
   }
 
   function renderRightExifPanel() {
@@ -4974,10 +5107,21 @@
       const out = $(`[data-dval="${k}"]`);
       if (out) out.textContent = k === "exposure" ? val.toFixed(2) : String(Math.round(val));
     });
+    const dn = s.denoise || defaultAdjustSettings().denoise;
+    $$("[data-ddenoise]").forEach((inp) => {
+      const k = inp.dataset.ddenoise;
+      const defV = (k === "lumaDetail" || k === "chromaDetail") ? 50 : 0;
+      const val = Number(dn[k] ?? defV);
+      inp.value = String(val);
+      const out = $(`[data-ddenoisev="${k}"]`);
+      if (out) out.textContent = String(Math.round(val));
+    });
     const lEn = $("#dev-lens-enabled"); if (lEn) lEn.checked = Boolean(root.lens?.enabled);
     const lAuto = $("#dev-lens-auto"); if (lAuto) lAuto.checked = root.lens?.auto !== false;
     const lProf = $("#dev-lens-profile"); if (lProf && root.lens?.profile != null) lProf.value = root.lens.profile || "";
     const lBadge = $("#dev-lens-match-badge");
+    const lHint = $("#dev-lens-hint");
+    const isItLens = window.BagBridgeI18n?.getLang?.() === "it";
     if (lBadge) {
       if (root.lens?.profile) {
         const found = dev.lensProfiles.find((p) => p.id === root.lens.profile);
@@ -4985,7 +5129,22 @@
       } else if (dev.lensMatch) {
         lBadge.textContent = `EXIF: ${dev.lensMatch.brand}`;
       } else {
-        lBadge.textContent = "Manuale";
+        lBadge.textContent = isItLens ? "Manuale" : "Manual";
+      }
+    }
+    if (lHint) {
+      if (root.lens?.enabled) {
+        lHint.textContent = isItLens
+          ? "Profilo ottico Lensfun attivo (poly3 calibrato, zero bordi neri)."
+          : "Lensfun optical profile active (calibrated poly3, zero black borders).";
+      } else if (dev.lensMatch) {
+        lHint.textContent = isItLens
+          ? `Rilevato da EXIF (${dev.lensMatch.name}) · Spunta «Abilita» se il RAW non è già corretto dal produttore.`
+          : `Auto-matched from EXIF (${dev.lensMatch.name}) · Check Enable if RAW was not vendor-corrected.`;
+      } else {
+        lHint.textContent = isItLens
+          ? "Catalogo ottico Lensfun (827+ lenti) · Spunta «Abilita» solo se il RAW non è già corretto."
+          : "Lensfun optical catalog (827+ lenses) · Enable only if RAW was not already vendor-corrected.";
       }
     }
     $$("[data-dlens]").forEach((inp) => {
@@ -5684,8 +5843,9 @@
     if (dev.zoomFit) { dev.zoomScale = fit; dev.panX = 0; dev.panY = 0; } else clampPan(scale);
     c.style.width = `${dev.imgW}px`; c.style.height = `${dev.imgH}px`;
     c.style.transform = `translate(${dev.panX.toFixed(1)}px, ${dev.panY.toFixed(1)}px) scale(${scale.toFixed(4)})`;
-    const toolActive = (dev.activeLayerId && dev.maskTool !== "none") || dev.retouchTool !== "off" || dev.wbPickMode || dev.cePickMode || dev.skinPickMode;
+    const toolActive = dev.zoomToolMode || (dev.activeLayerId && dev.maskTool !== "none") || dev.retouchTool !== "off" || dev.wbPickMode || dev.cePickMode || dev.skinPickMode;
     stage.classList.toggle("pannable", dev.spaceDown || (!toolActive && !dev.zoomFit && scale > fit + 0.008));
+    stage.classList.toggle("zoom-tool-active", Boolean(dev.zoomToolMode) && !dev.spaceDown);
     const zBtn = $("#dev-btn-zoom"), pctNum = Math.round(scale * 100);
     if (zBtn) zBtn.textContent = `${pctNum}%`;
     const zSlider = $("#dev-zoom-slider"); if (zSlider) zSlider.value = scaleToSlider(scale).toFixed(1);
@@ -6686,6 +6846,7 @@
       grain: ["grain"],
       vignettePro: ["vignettePro", "vignette"],
       detail: ["clarity", "structure", "sharpness"],
+      denoise: ["denoise"],
       lensGeo: ["lens", "geometry"],
       crop: ["crop"],
       layers: ["layers"],
@@ -7263,12 +7424,6 @@
 
     // Livelli & Maschere
     $("#dev-add-layer")?.addEventListener("click", () => addLayer("adjust", "", false));
-    $("#dev-add-film-layer")?.addEventListener("click", () => {
-      const chosen = $("#dev-film-preset")?.value;
-      const preset = chosen && chosen !== "none" ? chosen : "portra400";
-      const label = $(`#dev-film-preset option[value="${preset}"]`)?.textContent || "Pellicola";
-      addLayer("film", `Pellicola · ${label}`, true, preset);
-    });
     $("#dev-btn-mask-ov")?.addEventListener("click", () => {
       dev.showMaskOverlay = !dev.showMaskOverlay;
       $("#dev-btn-mask-ov").classList.toggle("active", dev.showMaskOverlay);
@@ -7421,23 +7576,50 @@
       }
       return { distortion: pts[0][1], vignette: pts[0][2], ca: pts[0][3] };
     };
-    const populateLensSelect = (brandFilter = "") => {
+    const populateLensSelect = (brandFilter = "", queryText = "") => {
       const sel = $("#dev-lens-profile");
       if (!sel) return;
       const curVal = dev.settings.lens?.profile || "";
-      sel.innerHTML = `<option value="">— Nessun profilo (Manuale) —</option>`;
-      dev.lensProfiles.filter((p) => !brandFilter || p.brand === brandFilter).forEach((p) => {
+      const q = String(queryText || "").trim().toLowerCase();
+      const qTokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      const isItL = window.BagBridgeI18n?.getLang?.() === "it";
+      sel.innerHTML = `<option value="">${isItL ? "— Nessun profilo (Manuale) —" : "— No profile (Manual) —"}</option>`;
+      const filtered = dev.lensProfiles.filter((p) => {
+        if (brandFilter && p.brand !== brandFilter) return false;
+        if (qTokens.length) {
+          const hay = `${p.brand} ${p.name}`.toLowerCase();
+          if (!qTokens.every((t) => hay.includes(t))) return false;
+        }
+        return true;
+      });
+      filtered.forEach((p) => {
         const opt = document.createElement("option");
         opt.value = p.id; opt.textContent = p.name;
         sel.appendChild(opt);
       });
+      // Keep active profile selectable even if filtered out
+      if (curVal && !filtered.some((p) => p.id === curVal)) {
+        const activeP = dev.lensProfiles.find((p) => p.id === curVal);
+        if (activeP) {
+          const opt = document.createElement("option");
+          opt.value = activeP.id; opt.textContent = activeP.name;
+          sel.appendChild(opt);
+        }
+      }
       if (curVal) sel.value = curVal;
     };
+    const refreshLensFilter = () => populateLensSelect($("#dev-lens-brand")?.value || "", $("#dev-lens-search")?.value || "");
     fetch("/api/develop/lens-profiles").then((r) => r.json()).then((d) => {
-      if (d.ok && Array.isArray(d.profiles)) { dev.lensProfiles = d.profiles; populateLensSelect(""); }
+      if (d.ok && Array.isArray(d.profiles)) {
+        dev.lensProfiles = d.profiles;
+        const allOpt = $("#dev-lens-brand option[value='']");
+        if (allOpt) allOpt.textContent = (window.BagBridgeI18n?.getLang?.() === "it" ? `Tutte le marche (${d.profiles.length})` : `All brands (${d.profiles.length})`);
+        refreshLensFilter();
+      }
     }).catch(() => {});
 
-    $("#dev-lens-brand")?.addEventListener("change", (e) => populateLensSelect(e.target.value));
+    $("#dev-lens-brand")?.addEventListener("change", refreshLensFilter);
+    $("#dev-lens-search")?.addEventListener("input", refreshLensFilter);
     $("#dev-lens-enabled")?.addEventListener("change", (e) => {
       dev.settings.lens.enabled = e.target.checked;
       if (e.target.checked && dev.settings.lens.auto && dev.lensMatch && !dev.settings.lens.profile) {
@@ -7705,7 +7887,12 @@
       });
     });
     $("#dev-ce-to-layer")?.addEventListener("click", createLayerFromColorSelection);
-    $("#dev-film-to-layer")?.addEventListener("click", () => $("#dev-add-film-layer")?.click());
+    $("#dev-film-to-layer")?.addEventListener("click", () => {
+      const chosen = $("#dev-film-preset")?.value;
+      const preset = chosen && chosen !== "none" ? chosen : "portra400";
+      const label = $(`#dev-film-preset option[value="${preset}"]`)?.textContent || "Film";
+      addLayer("film", `Film · ${label}`, true, preset);
+    });
 
     // Simulazione Pellicola & LUT (.cube)
     $("#dev-film-preset")?.addEventListener("change", (e) => {
@@ -7776,6 +7963,33 @@
       inp.addEventListener("input", () => { getActiveTargetSettings().vignettePro[k] = Number(inp.value); $(`[data-dvigv="${k}"]`).textContent = String(Math.round(Number(inp.value))); onSettingsChanged(); });
       inp.addEventListener("change", () => pushHistory(`Vignettatura ${k}`));
       inp.addEventListener("dblclick", () => { inp.value = String(defV); getActiveTargetSettings().vignettePro[k] = defV; $(`[data-dvigv="${k}"]`).textContent = String(defV); onSettingsChanged(); });
+    });
+
+    // Riduzione Rumore (Luminanza & Cromatico · Edge-Preserving GPU)
+    $$("[data-ddenoise]").forEach((inp) => {
+      const k = inp.dataset.ddenoise;
+      const defV = (k === "lumaDetail" || k === "chromaDetail") ? 50 : 0;
+      const ensureDn = () => {
+        const tgt = getActiveTargetSettings();
+        if (!tgt.denoise) tgt.denoise = defaultAdjustSettings().denoise;
+        return tgt.denoise;
+      };
+      inp.addEventListener("input", () => {
+        const dn = ensureDn();
+        dn[k] = Number(inp.value);
+        const out = $(`[data-ddenoisev="${k}"]`);
+        if (out) out.textContent = String(Math.round(Number(inp.value)));
+        onSettingsChanged();
+      });
+      inp.addEventListener("change", () => pushHistory(`Denoise ${k} ${Math.round(Number(inp.value))}`));
+      inp.addEventListener("dblclick", () => {
+        inp.value = String(defV);
+        ensureDn()[k] = defV;
+        const out = $(`[data-ddenoisev="${k}"]`);
+        if (out) out.textContent = String(defV);
+        onSettingsChanged();
+        pushHistory(`Reset denoise ${k}`);
+      });
     });
 
     // Scopes DaVinci Resolve tabs (Istogramma · Waveform · RGB Parade · Vectorscope)
@@ -8077,6 +8291,7 @@
       else if (sec === "grain") s.grain = d.grain;
       else if (sec === "vignettePro") s.vignettePro = d.vignettePro;
       else if (sec === "detail") { ["clarity", "structure", "sharpness"].forEach((k) => { s[k] = 0; }); }
+      else if (sec === "denoise") { s.denoise = deepClone(d.denoise); }
       else if (sec === "lens") dev.settings.lens = d.lens;
       else if (sec === "geometry") { dev.settings.geometry = deepClone(d.geometry); syncGeoGuideUi(); drawHudOverlay(); }
       else if (sec === "crop") { dev.settings.crop = deepClone(d.crop); updateCropReadout(); drawHudOverlay(); }
@@ -8145,6 +8360,51 @@
     });
     $("#dev-history-toggle")?.addEventListener("click", () => $("#dev-history-drawer")?.classList.toggle("collapsed"));
 
+    // Drawer Storico Modifiche Collassabile + Ridimensionabile nella colonna sinistra Sviluppo
+    (() => {
+      const drawer = $("#dev-left-history-drawer");
+      const toggle = $("#dev-left-history-toggle");
+      const rz = $("#dev-left-history-resizer");
+      if (!drawer || !toggle) return;
+      try {
+        const savedOpen = localStorage.getItem("bagbridge_left_hist_open");
+        if (savedOpen === "1") drawer.classList.remove("collapsed");
+        const savedH = Number(localStorage.getItem("bagbridge_left_hist_h") || 0);
+        if (savedH >= 96 && savedH <= 460) {
+          document.documentElement.style.setProperty("--dev-left-hist-h", savedH + "px");
+        }
+      } catch (_) {}
+      toggle.addEventListener("click", () => {
+        const collapsed = drawer.classList.toggle("collapsed");
+        try { localStorage.setItem("bagbridge_left_hist_open", collapsed ? "0" : "1"); } catch (_) {}
+      });
+      if (rz) {
+        rz.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          if (drawer.classList.contains("collapsed")) drawer.classList.remove("collapsed");
+          rz.classList.add("dragging");
+          const startY = e.clientY;
+          const startH = drawer.getBoundingClientRect().height || 180;
+          const onMove = (ev) => {
+            const h = Math.max(96, Math.min(460, Math.round(startH + (startY - ev.clientY))));
+            document.documentElement.style.setProperty("--dev-left-hist-h", h + "px");
+          };
+          const onUp = () => {
+            rz.classList.remove("dragging");
+            document.removeEventListener("mousemove", onMove);
+            document.removeEventListener("mouseup", onUp);
+            try {
+              const cur = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--dev-left-hist-h"), 10);
+              if (cur) localStorage.setItem("bagbridge_left_hist_h", String(cur));
+              localStorage.setItem("bagbridge_left_hist_open", "1");
+            } catch (_) {}
+          };
+          document.addEventListener("mousemove", onMove);
+          document.addEventListener("mouseup", onUp);
+        });
+      }
+    })();
+
     // Split bar drag
     const splitBar = $("#dev-split-bar"); let draggingSplit = false;
     splitBar?.addEventListener("mousedown", (e) => { e.preventDefault(); draggingSplit = true; });
@@ -8174,6 +8434,7 @@
       grain: ["grain"],
       vignettePro: ["vignettePro", "vignette"],
       detail: ["clarity", "structure", "sharpness"],
+      denoise: ["denoise"],
       lensGeo: ["lens", "geometry"],
       crop: ["crop"],
       layers: ["layers"],
@@ -8424,7 +8685,21 @@
       sensInp.addEventListener("input", () => { dev.zoomSensitivity = Number(sensInp.value); $("#dev-zoom-sens-val").textContent = String(dev.zoomSensitivity); try { localStorage.setItem("bagbridge_zoom_sens", String(dev.zoomSensitivity)); } catch (_) {} });
     }
 
-    // Barra Zoom Sviluppo
+    // Barra Zoom Sviluppo + Strumento Puntatore Zoom Interattivo (Z · Clic / Alt+Clic / Scrubby Zoom)
+    const setZoomToolMode = (on) => {
+      dev.zoomToolMode = Boolean(on);
+      if (dev.zoomToolMode) {
+        dev.wbPickMode = false; dev.cePickMode = false; dev.skinPickMode = false;
+        dev.retouchTool = "off";
+        $("#dev-wb-picker")?.classList.remove("active");
+        $("#dev-cpick-btn")?.classList.remove("active");
+        $("#dev-skin-picker")?.classList.remove("active");
+        $$("[data-rtool]").forEach((b) => b.classList.toggle("active", b.dataset.rtool === "off"));
+      }
+      $("#dev-btn-zoom-tool")?.classList.toggle("active", dev.zoomToolMode);
+      applyZoomUi();
+    };
+    $("#dev-btn-zoom-tool")?.addEventListener("click", () => setZoomToolMode(!dev.zoomToolMode));
     $("#dev-btn-zoom")?.addEventListener("click", () => { if (dev.zoomFit) setZoomAtPoint(1.0); else { dev.zoomFit = true; applyZoomUi(); } });
     $("#dev-zoom-slider")?.addEventListener("input", (e) => setZoomAtPoint(sliderToScale(e.target.value)));
     $$("[data-dzoom]").forEach((btn) => btn.addEventListener("click", () => {
@@ -8495,6 +8770,20 @@
         e.preventDefault();
         panActive = true; panSX = e.clientX; panSY = e.clientY; panOX = dev.panX; panOY = dev.panY;
         stageEl.classList.add("panning");
+        return;
+      }
+
+      // 1a. Strumento Puntatore Zoom Interattivo (Z): Clic +25%, Alt+Clic -25%, Trascina DX/SX = Scrubby Zoom fluido!
+      if (isLeft && dev.zoomToolMode && !dev.cropMode && !dev.geoGuideMode) {
+        e.preventDefault();
+        const curSc = dev.zoomFit ? getFitScale() : dev.zoomScale;
+        dev.zoomScrubDrag = {
+          startX: e.clientX,
+          startY: e.clientY,
+          startScale: curSc,
+          alt: e.altKey,
+          moved: false,
+        };
         return;
       }
 
@@ -8852,6 +9141,15 @@
     stageEl?.addEventListener("mouseleave", () => { dev.hudMouse = null; drawHudOverlay(); });
 
     window.addEventListener("mousemove", (e) => {
+      if (dev.zoomScrubDrag) {
+        const dx = e.clientX - dev.zoomScrubDrag.startX;
+        if (Math.abs(dx) > 4) dev.zoomScrubDrag.moved = true;
+        if (dev.zoomScrubDrag.moved) {
+          const factor = Math.exp(dx * 0.0085);
+          setZoomAtPoint(dev.zoomScrubDrag.startScale * factor, dev.zoomScrubDrag.startX, dev.zoomScrubDrag.startY);
+        }
+        return;
+      }
       if (dev.cropDrag) {
         const cr = $("#dev-gl-canvas")?.getBoundingClientRect();
         if (!cr || cr.width < 10 || cr.height < 10) return;
@@ -8899,6 +9197,15 @@
     });
 
     window.addEventListener("mouseup", () => {
+      if (dev.zoomScrubDrag) {
+        const zd = dev.zoomScrubDrag;
+        dev.zoomScrubDrag = null;
+        if (!zd.moved) {
+          const mult = zd.alt ? (1 / 1.25) : 1.25;
+          setZoomAtPoint(zd.startScale * mult, zd.startX, zd.startY);
+        }
+        return;
+      }
       if (dev.cropDrag) {
         dev.cropDrag = null;
         if (stageEl) stageEl.style.cursor = "";
@@ -9774,9 +10081,24 @@
       applyTetherZoomUi();
     };
 
-    // Scorciatoie tastiera globali: Cmd/Ctrl +/- (±10% zoom), Cmd/Ctrl+0, G/D/T, Space (Mano), Cmd/Ctrl+Z (Undo/Redo), M, B/E, O, F
+    // Helper: restituisce true SOLO se il focus è in un campo di testo (NON su slider range o checkbox!)
+    const isTextEditingEl = (el) => {
+      if (!el) return false;
+      if (el.isContentEditable) return true;
+      const t = (el.tagName || "").toLowerCase();
+      if (t === "textarea") return true;
+      if (t === "input") {
+        const tp = (el.type || "text").toLowerCase();
+        return ["text", "search", "number", "password", "email", "url", "tel"].includes(tp);
+      }
+      return false;
+    };
+
+    // Scorciatoie tastiera globali: Cmd/Ctrl+Z (Undo/Redo istantaneo), Cmd/Ctrl +/- (±10% zoom), G/D/T, Space (Mano), Z (Zoom Tool), M, B/E, O, F
     window.addEventListener("keydown", (e) => {
-      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      const activeEl = document.activeElement;
+      const tag = (activeEl?.tagName || "").toLowerCase();
+      const inText = isTextEditingEl(activeEl);
       const k = e.key.toLowerCase();
       const mod = e.metaKey || e.ctrlKey;
 
@@ -9787,7 +10109,25 @@
         return;
       }
 
-      // Zoom in/out del 10% per volta con Cmd+/Cmd- (macOS) e Ctrl+/Ctrl- (Windows) in TUTTE le viste!
+      // Undo / Redo affidabile PRIMA del blocco input (funziona anche subito dopo aver trascinato uno slider!)
+      if (!inText && dev.workspace === "develop") {
+        if (mod && !e.altKey && k === "z" && !e.shiftKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          restoreHistoryIndex(dev.historyIdx - 1);
+          return;
+        }
+        if ((mod && !e.altKey && k === "z" && e.shiftKey) || (e.ctrlKey && !e.altKey && !e.metaKey && k === "y")) {
+          e.preventDefault();
+          e.stopPropagation();
+          restoreHistoryIndex(dev.historyIdx + 1);
+          return;
+        }
+        if (mod && e.shiftKey && k === "c") { e.preventDefault(); $("#dev-btn-copy")?.click(); return; }
+        if (mod && e.shiftKey && k === "v") { e.preventDefault(); $("#dev-btn-apply")?.click(); return; }
+      }
+
+      // Zoom in/out del 10% per volta con Cmd+/Cmd- (macOS) e Ctrl+/Ctrl- (Windows) in TUTTE le viste (incluso Lightbox)!
       if (mod && !e.altKey) {
         const isPlus = e.key === "+" || e.key === "=" || e.code === "Equal" || e.code === "NumpadAdd";
         const isMinus = e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract";
@@ -9800,6 +10140,8 @@
           } else if (dev.workspace === "tether") {
             if (isZero) { dev.tZoomFit = true; dev.tPanX = 0; dev.tPanY = 0; applyTetherZoomUi(); }
             else stepTetherZoomPct(isPlus ? 10 : -10);
+          } else if (window.BagBridgeAPI?.isLightboxOpen?.()) {
+            window.BagBridgeAPI.stepLightboxZoom?.(isZero ? 0 : (isPlus ? 10 : -10));
           } else {
             const zSl = $("#zoom-slider");
             if (zSl) {
@@ -9813,7 +10155,7 @@
         }
       }
 
-      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      if (inText || tag === "select") return;
 
       if (e.code === "Space" && (dev.workspace === "develop" || dev.workspace === "tether")) {
         e.preventDefault();
@@ -9836,12 +10178,6 @@
 
       if (dev.workspace !== "develop") return;
 
-      // Undo / Redo nativo (Cmd+Z / Cmd+Shift+Z su macOS, Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z su Windows)
-      if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); restoreHistoryIndex(dev.historyIdx - 1); return; }
-      if ((mod && k === "z" && e.shiftKey) || (e.ctrlKey && k === "y")) { e.preventDefault(); restoreHistoryIndex(dev.historyIdx + 1); return; }
-      if (mod && e.shiftKey && k === "c") { e.preventDefault(); $("#dev-btn-copy")?.click(); return; }
-      if (mod && e.shiftKey && k === "v") { e.preventDefault(); $("#dev-btn-apply")?.click(); return; }
-
       // Scorciatoie pennello [ / ] (Dimensione) e Shift + [ / ] (Durezza / Sfumatura):
       // Supporta tastiera US ([ / ]), tastiera Italiana fisica (è / +) e combinazioni Opt+è / Opt++ (macOS) o AltGr+è / AltGr++ (Windows)!
       if (!e.metaKey && isAnyBrushActive()) {
@@ -9863,7 +10199,9 @@
         if (e.key === "Escape") {
           hideBrushContextMenu(); hideDevCtxMenu();
           if (dev.geoGuideMode) setGeoGuideMode(false);
+          if (dev.zoomToolMode) setZoomToolMode(false);
         }
+        if (k === "z") { e.preventDefault(); setZoomToolMode(!dev.zoomToolMode); return; }
         if (k === "m") { e.preventDefault(); $("#dev-btn-mask-ov")?.click(); return; }
         if (k === "b" && dev.activeLayerId) { e.preventDefault(); setMaskTool("brush"); return; }
         if (k === "e" && dev.activeLayerId) { e.preventDefault(); setMaskTool("eraser"); return; }
@@ -9904,7 +10242,7 @@
       } else if (dev.workspace === "tether") applyTetherZoomUi();
     });
 
-    // Esponi i metodi Anteprime su BagBridgeDevelop dopo il binding
+    // Esponi i metodi Anteprime & Undo/Redo su BagBridgeDevelop dopo il binding
     window.BagBridgeDevelop = Object.assign(window.BagBridgeDevelop || {}, {
       regeneratePreviews,
       regenerateFolderPreviews,
@@ -9912,6 +10250,8 @@
       watchPreviewQueue,
       getPreviewSize: () => dev.previewSize || 16384,
       renderPendingSessionThumbs,
+      undo: () => { if (dev.workspace === "develop" && dev.historyIdx > 0) restoreHistoryIndex(dev.historyIdx - 1); },
+      redo: () => { if (dev.workspace === "develop" && dev.historyIdx < dev.history.length - 1) restoreHistoryIndex(dev.historyIdx + 1); },
     });
     watchPreviewQueue();
   }

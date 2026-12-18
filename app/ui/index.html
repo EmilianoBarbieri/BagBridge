@@ -287,6 +287,15 @@
       </div>
       <div class="dev-filmstrip" id="dev-filmstrip"></div>
       <div class="dev-browser-hint">Cmd/Ctrl+Click: multi · Shift: range</div>
+      <!-- STORICO MODIFICHE COLLASSABILE IN FONDO ALLA COLONNA LIBRERIA -->
+      <div class="dev-left-hist-resizer" id="dev-left-history-resizer" title="Drag up/down to resize Edit History"></div>
+      <div class="dev-left-hist-drawer collapsed" id="dev-left-history-drawer">
+        <button type="button" class="dev-left-hist-toggle" id="dev-left-history-toggle" title="Expand or collapse Edit History">
+          <span class="dev-left-hist-title"><span class="dev-left-hist-chev">▸</span> Edit History</span>
+          <span class="dev-sidecar-badge" id="dev-left-history-count">0</span>
+        </button>
+        <div class="dev-left-hist-list" id="dev-left-history-list"></div>
+      </div>
     </aside>
 
     <!-- SPLITTER BROWSER SINISTRO -->
@@ -311,8 +320,20 @@
         </div>
         <span class="dev-save-pill" id="dev-save-pill"></span>
         <div class="dev-view-actions">
-          <button class="dev-tbtn" id="dev-btn-undo" title="Undo (Cmd/Ctrl+Z)" disabled>↶</button>
-          <button class="dev-tbtn" id="dev-btn-redo" title="Redo (Cmd/Ctrl+Shift+Z)" disabled>↷</button>
+          <div class="dev-undo-group">
+            <button class="dev-tbtn dev-undo-btn" id="dev-btn-undo" title="Undo (Cmd/Ctrl+Z)" disabled>
+              <svg class="dev-undo-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7.5 5.5L3.5 9.2L7.5 13"/>
+                <path d="M4 9.2H11.8C14.7 9.2 16.5 11 16.5 13.5C16.5 15.2 15.4 16.3 13.6 16.5"/>
+              </svg>
+            </button>
+            <button class="dev-tbtn dev-undo-btn" id="dev-btn-redo" title="Redo (Cmd/Ctrl+Shift+Z)" disabled>
+              <svg class="dev-undo-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12.5 5.5L16.5 9.2L12.5 13"/>
+                <path d="M16 9.2H8.2C5.3 9.2 3.5 11 3.5 13.5C3.5 15.2 4.6 16.3 6.4 16.5"/>
+              </svg>
+            </button>
+          </div>
           <button class="dev-tbtn" id="dev-btn-before" title="Toggle Original Before / After (\)">Before</button>
           <button class="dev-tbtn" id="dev-btn-split" title="Split-screen Before / After comparison (Y)">Split</button>
           <button class="dev-tbtn active" id="dev-btn-compare" title="Side-by-side comparison of all selected images (G for Library)">⊞ Compare</button>
@@ -349,9 +370,10 @@
         </div>
       </div>
 
-      <!-- BARRA ZOOM PRO + GUIDE DI COMPOSIZIONE + SOGLIA ZONA A FUOCO -->
+      <!-- BARRA ZOOM PRO + STRUMENTO PUNTATORE ZOOM + GUIDE DI COMPOSIZIONE + SOGLIA ZONA A FUOCO -->
       <div class="dev-zoombar">
         <div class="zctl-left">
+          <button class="zbtn ztool-btn" id="dev-btn-zoom-tool" title="Interactive Zoom Pointer (Z): Click to zoom in · Alt+Click to zoom out · Drag left/right for scrubby zoom">🔍</button>
           <button class="zbtn" id="dev-btn-zout" title="Zoom out (-)">−</button>
           <div class="zslider-wrap">
             <input type="range" class="dev-range zslider" id="dev-zoom-slider" min="0" max="100" step="0.5" value="25" list="dev-zoom-ticks" title="Continuous zoom (10% – 400%)">
@@ -436,7 +458,6 @@
             <span>Layers &amp; Masks</span>
             <div class="dev-head-actions">
               <button class="dev-mini-btn" id="dev-add-layer" title="New empty adjustment layer">+ Layer</button>
-              <button class="dev-mini-btn" id="dev-add-film-layer" title="Add dedicated Film Simulation layer">+ Film</button>
               <button class="dev-mini-btn" id="dev-btn-mask-ov" title="Show/Hide red Mask Overlay (M)">M</button>
             </div>
           </div>
@@ -572,15 +593,23 @@
             <div class="dev-select-row">
               <label>Brand</label>
               <select id="dev-lens-brand" class="sel-sm">
-                <option value="">All brands</option>
-                <option value="Nikon">Nikon (Nikkor G)</option>
-                <option value="Sony">Sony (FE / E)</option>
-                <option value="Fujifilm">Fujifilm (Fujinon XF)</option>
-                <option value="Sigma">Sigma (Art / C)</option>
+                <option value="">All brands (827)</option>
+                <option value="Nikon">Nikon (Nikkor F / Z)</option>
+                <option value="Canon">Canon (EF / EF-S / RF)</option>
+                <option value="Sony">Sony (FE / E / A)</option>
+                <option value="Fujifilm">Fujifilm (XF / XC / GF)</option>
+                <option value="Sigma">Sigma (Art / C / Sport)</option>
                 <option value="Tamron">Tamron</option>
                 <option value="Viltrox">Viltrox</option>
-                <option value="Canon">Canon (EF)</option>
+                <option value="Zeiss">Zeiss</option>
+                <option value="Samyang">Samyang / Rokinon</option>
+                <option value="Tokina">Tokina</option>
+                <option value="Voigtländer">Voigtländer</option>
               </select>
+            </div>
+            <div class="dev-select-row">
+              <label>Search</label>
+              <input type="search" id="dev-lens-search" class="inp-xs" placeholder="Filter lens (e.g. 24-70, RF, Z, XF)..." style="max-width:175px;width:100%;">
             </div>
             <div class="dev-select-row">
               <label>Lens</label>
@@ -589,6 +618,7 @@
             <div class="dev-slider-row"><label>Distortion</label><input type="range" class="dev-range" data-dlens="distortion" min="-100" max="100" step="0.5" value="0"><span class="dev-val" data-dlensval="distortion">0</span></div>
             <div class="dev-slider-row"><label>Lens Vignette</label><input type="range" class="dev-range" data-dlens="vignette" min="-50" max="120" step="1" value="0"><span class="dev-val" data-dlensval="vignette">0</span></div>
             <div class="dev-slider-row"><label>Chromatic Ab.</label><input type="range" class="dev-range" data-dlens="ca" min="-50" max="50" step="0.5" value="0"><span class="dev-val" data-dlensval="ca">0</span></div>
+            <div class="dev-mini-hint" id="dev-lens-hint">Lensfun optical catalog · Enable only if RAW was not already vendor-corrected.</div>
           </div>
         </div>
 
@@ -1042,6 +1072,21 @@
             <div class="dev-slider-row"><label>Clarity</label><input type="range" class="dev-range" data-dkey="clarity" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="clarity">0</span></div>
             <div class="dev-slider-row"><label>Structure</label><input type="range" class="dev-range" data-dkey="structure" min="-100" max="100" step="1" value="0"><span class="dev-val" data-dval="structure">0</span></div>
             <div class="dev-slider-row"><label>Sharpness</label><input type="range" class="dev-range" data-dkey="sharpness" min="0" max="100" step="1" value="0"><span class="dev-val" data-dval="sharpness">0</span></div>
+          </div>
+        </div>
+
+        <!-- RIDUZIONE RUMORE (LUMINANZA & CROMATICO · GPU EDGE-PRESERVING) -->
+        <div class="dev-card" data-dsec="effects" data-card-id="card-denoise">
+          <div class="dev-card-head">
+            <span>Noise Reduction</span>
+            <button class="dev-mini-btn" data-dreset="denoise" title="Reset Noise Reduction">↺</button>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-slider-row"><label>Luminance</label><input type="range" class="dev-range" data-ddenoise="luma" min="0" max="100" step="1" value="0"><span class="dev-val" data-ddenoisev="luma">0</span></div>
+            <div class="dev-slider-row"><label>Luma Detail</label><input type="range" class="dev-range" data-ddenoise="lumaDetail" min="0" max="100" step="1" value="50"><span class="dev-val" data-ddenoisev="lumaDetail">50</span></div>
+            <div class="dev-subdivider"></div>
+            <div class="dev-slider-row"><label>Color (Chroma)</label><input type="range" class="dev-range" data-ddenoise="chroma" min="0" max="100" step="1" value="0"><span class="dev-val" data-ddenoisev="chroma">0</span></div>
+            <div class="dev-slider-row"><label>Color Detail</label><input type="range" class="dev-range" data-ddenoise="chromaDetail" min="0" max="100" step="1" value="50"><span class="dev-val" data-ddenoisev="chromaDetail">50</span></div>
           </div>
         </div>
 
@@ -1963,6 +2008,7 @@
         <label class="copy-chk-item" data-cg="grain"><input type="checkbox" value="grain" checked><span>Film Grain</span></label>
         <label class="copy-chk-item" data-cg="vignettePro"><input type="checkbox" value="vignettePro" checked><span>Vignette</span></label>
         <label class="copy-chk-item" data-cg="detail"><input type="checkbox" value="detail" checked><span>Clarity, Structure &amp; Sharpening</span></label>
+        <label class="copy-chk-item" data-cg="denoise"><input type="checkbox" value="denoise" checked><span>Noise Reduction (Luma &amp; Chroma)</span></label>
         <label class="copy-chk-item" data-cg="lensGeo"><input type="checkbox" value="lensGeo"><span>Lens Correction &amp; Perspective</span></label>
         <label class="copy-chk-item" data-cg="crop"><input type="checkbox" value="crop"><span>Crop &amp; Rotation</span></label>
         <label class="copy-chk-item" data-cg="layers"><input type="checkbox" value="layers"><span>Local Layers (without masks)</span></label>
@@ -2108,7 +2154,16 @@
         <span id="lb-meta"></span>
       </div>
       <div class="lb-controls">
-        <button class="tbtn" id="lb-zoom-btn" title="Zoom 1:1 / Fit">1:1</button>
+        <div class="lb-zoom-bar" id="lb-zoom-bar">
+          <button class="tbtn lb-zbtn" id="lb-zoom-tool" title="Zoom Pointer: Click zoom in · Alt+Click zoom out · Drag left/right scrubby zoom">🔍</button>
+          <button class="tbtn lb-zbtn" id="lb-zout" title="Zoom out (-)">−</button>
+          <input type="range" class="dev-range lb-zslider" id="lb-zoom-slider" min="0" max="100" step="0.5" value="0" title="Continuous zoom (Fit – 500%)">
+          <button class="tbtn lb-zbtn" id="lb-zin" title="Zoom in (+)">+</button>
+          <button class="tbtn lb-zpct" id="lb-zoom-btn" title="Click to toggle Fit / 100%">Fit</button>
+          <button class="tbtn lb-ztick" data-lbzoom="fit">Fit</button>
+          <button class="tbtn lb-ztick" data-lbzoom="1">100%</button>
+          <button class="tbtn lb-ztick" data-lbzoom="2">200%</button>
+        </div>
         <button class="tbtn" id="lb-open-os" title="Open with Default App">↗</button>
         <button class="tbtn" id="lb-close" title="Close (Esc / Space)">✕</button>
       </div>
@@ -2121,7 +2176,7 @@
     <div class="lb-bottom">
       <div class="lb-rate-group" id="lb-rate-group"></div>
       <div class="lb-label-group" id="lb-label-group"></div>
-      <div class="lb-hint">← → Browse · 0–5 Stars · 6–9 Colors · Esc Close</div>
+      <div class="lb-hint">← → Browse · Wheel / Slider Zoom · Drag to Pan · Double-Click 100% · 0–5 Stars · Esc Close</div>
     </div>
   </div>
 

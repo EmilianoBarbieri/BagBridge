@@ -6,6 +6,7 @@ Questo documento certifica la licenza open-source di **tutti i componenti** incl
 | :--- | :--- | :--- | :--- |
 | **Codice sorgente BagBridge** (`*.py`, `*.js`, `*.html`, `*.css`, `native/*.mm`) | Intera applicazione, motore GPU WebGL, parser RAW/MakerNotes, writer TIFF/PSD/PSB | **Tuo codice** (consigliato **MIT** o **Apache-2.0**) | 100% originale, pronto per repo pubblico |
 | **Profili ICC (`app/icc/*.icc`)** | Spazi colore sRGB, Adobe RGB (1998) Compatibile, Display P3 | **CC0 1.0 / Public Domain** | Generati matematicamente da specifiche pubbliche IEC/ISO/SMPTE, zero byte proprietari Apple/Adobe |
+| **Database Profili Ottici Lensfun (`app/lensfun_db.json`)** | 827 profili misurati in laboratorio per distorsione, vignettatura e aberrazione cromatica (Nikon, Canon, Sony, Fujifilm, Sigma, Tamron, Viltrox, Zeiss, Samyang, Tokina, Voigtländer) | **CC-BY-SA-3.0** (`github.com/lensfun/lensfun`) | Open source con attribuzione, 100% compatibile con distribuzione pubblica GitHub |
 | **Microsoft ONNX Runtime** (`libonnxruntime` / `onnxruntime-directml`) | Motore inferenza AI nativo 64-bit CPU/DirectML | **MIT License** | Commerciale & Open Source friendly |
 | **BiRefNet FP32 1024px** (`birefnet.onnx`) | Maschere AI Soggetto / Sfondo alta precisione | **MIT License** | Miglior modello open-source MIT (evitato RMBG-2.0 perché CC-BY-NC non commerciale!) |
 | **Meta SAM ViT-B** (`sam_encoder.onnx`, `sam_decoder.onnx`) | `⬚ Trova Oggetto AI` (box & click prompt) | **Apache-2.0 License** | Commerciale & Open Source friendly |

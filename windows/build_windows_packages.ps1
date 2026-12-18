@@ -8,10 +8,10 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-$Version = "2.22.3"
-$MsixVersion = "2.22.3.0"
+$Version = "2.23.0"
+$MsixVersion = "2.23.0.0"
 $Publisher = "CN=Emiliano Barbieri"
-$ReleaseOutDir = "O:\GDrive\_PROGETTI_ANTIGRAVITY\TEST_APP"
+$ReleaseOutDir = (Join-Path $PSScriptRoot "dist")
 if (-not (Test-Path $ReleaseOutDir)) { New-Item -ItemType Directory -Force -Path $ReleaseOutDir | Out-Null }
 
 Write-Host "=== BagBridge v$Version — Build Integrato Windows 11 (Standalone + MSIX) ===" -ForegroundColor Cyan
@@ -371,7 +371,16 @@ if ($LASTEXITCODE -ne 0) { throw "Creazione ZIP Portable fallita!" }
 
 $msixMb = [math]::Round((Get-Item $msixOut).Length / 1MB, 1)
 $zipMb  = [math]::Round((Get-Item $zipOut).Length / 1MB, 1)
+
+# 7. Genera automaticamente anche il pacchetto MSIX ufficiale Microsoft Store (non firmato, Publisher Partner Center)
+$storeBuilder = Join-Path $PSScriptRoot "build_store_msix.ps1"
+if (Test-Path $storeBuilder) {
+    Write-Host "[7/7] Generazione pacchetto MSIX Microsoft Store..." -ForegroundColor Yellow
+    & $storeBuilder
+}
+
 Write-Host ""
 Write-Host "[DONE] Pacchetti Windows 11 v$Version pronti!" -ForegroundColor Green
-Write-Host "  1. MSIX Universale firmato: $msixOut ($msixMb MB) -> installa con Installa_BagBridge_MSIX.bat" -ForegroundColor Green
+Write-Host "  1. MSIX Universale firmato (locale): $msixOut ($msixMb MB) -> installa con Installa_BagBridge_MSIX.bat" -ForegroundColor Green
 Write-Host "  2. Portable Standalone ZIP: $zipOut ($zipMb MB) -> estrai ovunque e clicca BagBridge.exe (zero Python, zero cert!)" -ForegroundColor Green
+Write-Host "  3. MSIX Microsoft Store: $ReleaseOutDir\BagBridge_v${MsixVersion}_MicrosoftStore_x64.msix -> carica in Partner Center!" -ForegroundColor Green

@@ -1,109 +1,249 @@
 #!/usr/bin/env python3
 """
-BagBridge Lens Profiles Engine — Database profili ottici stile Lensfun
-per Nikon Nikkor G/AF-S, Sony FE, Fujifilm Fujinon XF, Sigma, Tamron, Viltrox e Canon EF.
-Supporta:
-  - Auto-rilevamento da EXIF (Obiettivo + Focale + Fotocamera)
-  - Interpolazione lineare dei parametri ottici sugli obiettivi zoom
-  - Correzione distorsione (k1), vignettatura ottica radiale (vig) e aberrazione cromatica (ca)
-  - Caricamento opzionale di file XML Lensfun personalizzati in <config_dir>/lensfun/
+BagBridge Lens Profiles Engine — Open-Source Lensfun Optical Database (827+ profiles)
+Covers Nikon (F / Z), Canon (EF / EF-S / EF-M / RF), Sony (FE / E / A),
+Fujifilm (XF / XC / GF), Sigma, Tamron, Viltrox, Zeiss, Samyang, Tokina & Voigtländer.
+
+Supports:
+  - 827 laboratory-measured optical profiles loaded from lensfun_db.json (Lensfun CC-BY-SA-3.0)
+  - Automatic EXIF lens matching (brand + focal range + aperture + mount tokens)
+  - Linear focal-length interpolation for zoom lenses (distortion, optical vignette, lateral CA)
+  - Optional user custom Lensfun XML files placed in <config_dir>/lensfun/*.xml
 """
 
 from __future__ import annotations
 
+import json
 import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
 from typing import Any
 
-# Ogni profilo zoom ha punti [(focale_mm, dist_pct, vig_pct, ca_pct), ...]
-# dist_pct: negativo corregge barilotto (barrel), positivo corregge cuscinetto (pincushion)
-# vig_pct: 0..100 compensazione caduta di luce ai bordi
-# ca_pct: -30..+30 compensazione aberrazione cromatica laterale R/B
-BUILTIN_LENS_PROFILES: list[dict[str, Any]] = [
-    # --- NIKON NIKKOR G / AF-S ---
-    {"id": "nikon_14_24_28g", "brand": "Nikon", "name": "AF-S Nikkor 14-24mm f/2.8G ED", "match": ["14-24", "14.0-24.0"], "points": [(14, -22, 48, 8), (18, -12, 34, 5), (24, -4, 24, 3)]},
-    {"id": "nikon_16_35_4g", "brand": "Nikon", "name": "AF-S Nikkor 16-35mm f/4G ED VR", "match": ["16-35", "16.0-35.0"], "points": [(16, -28, 52, 10), (24, -10, 32, 6), (35, 6, 22, 3)]},
-    {"id": "nikon_24_70_28g", "brand": "Nikon", "name": "AF-S Nikkor 24-70mm f/2.8G ED", "match": ["24-70", "24.0-70.0"], "points": [(24, -18, 42, 6), (35, -4, 26, 3), (50, 6, 22, 2), (70, 9, 24, 2)]},
-    {"id": "nikon_24_120_4g", "brand": "Nikon", "name": "AF-S Nikkor 24-120mm f/4G ED VR", "match": ["24-120", "24.0-120.0"], "points": [(24, -24, 50, 8), (50, 8, 30, 4), (120, 12, 34, 4)]},
-    {"id": "nikon_70_200_28g", "brand": "Nikon", "name": "AF-S Nikkor 70-200mm f/2.8G VR II", "match": ["70-200", "70.0-200.0"], "points": [(70, -6, 32, 3), (135, 8, 28, 2), (200, 10, 36, 3)]},
-    {"id": "nikon_24_14g", "brand": "Nikon", "name": "AF-S Nikkor 24mm f/1.4G ED", "match": ["24mm f/1.4", "24.0 mm f/1.4"], "points": [(24, -12, 46, 5)]},
-    {"id": "nikon_28_18g", "brand": "Nikon", "name": "AF-S Nikkor 28mm f/1.8G", "match": ["28mm f/1.8", "28.0 mm f/1.8"], "points": [(28, -11, 40, 5)]},
-    {"id": "nikon_35_14g", "brand": "Nikon", "name": "AF-S Nikkor 35mm f/1.4G", "match": ["35mm f/1.4", "35.0 mm f/1.4"], "points": [(35, -10, 44, 6)]},
-    {"id": "nikon_35_18g", "brand": "Nikon", "name": "AF-S Nikkor 35mm f/1.8G ED", "match": ["35mm f/1.8", "35.0 mm f/1.8"], "points": [(35, -9, 36, 5)]},
-    {"id": "nikon_50_14g", "brand": "Nikon", "name": "AF-S Nikkor 50mm f/1.4G", "match": ["50mm f/1.4", "50.0 mm f/1.4"], "points": [(50, -8, 38, 4)]},
-    {"id": "nikon_50_18g", "brand": "Nikon", "name": "AF-S Nikkor 50mm f/1.8G", "match": ["50mm f/1.8", "50.0 mm f/1.8"], "points": [(50, -7, 34, 4)]},
-    {"id": "nikon_85_14g", "brand": "Nikon", "name": "AF-S Nikkor 85mm f/1.4G", "match": ["85mm f/1.4", "85.0 mm f/1.4"], "points": [(85, 2, 34, 3)]},
-    {"id": "nikon_85_18g", "brand": "Nikon", "name": "AF-S Nikkor 85mm f/1.8G", "match": ["85mm f/1.8", "85.0 mm f/1.8"], "points": [(85, 2, 30, 3)]},
-    {"id": "nikon_105_28g_micro", "brand": "Nikon", "name": "AF-S VR Micro-Nikkor 105mm f/2.8G", "match": ["105mm f/2.8", "105.0 mm f/2.8"], "points": [(105, 1, 22, 2)]},
-
-    # --- SONY FE / E ---
-    {"id": "sony_fe_16_35_28gm", "brand": "Sony", "name": "Sony FE 16-35mm f/2.8 GM", "match": ["fe 16-35mm f2.8", "fe 16-35"], "points": [(16, -24, 52, 7), (24, -6, 30, 4), (35, 6, 24, 2)]},
-    {"id": "sony_fe_24_70_28gm", "brand": "Sony", "name": "Sony FE 24-70mm f/2.8 GM", "match": ["fe 24-70mm f2.8", "fe 24-70"], "points": [(24, -17, 46, 6), (50, 7, 26, 3), (70, 10, 28, 3)]},
-    {"id": "sony_fe_24_105_4g", "brand": "Sony", "name": "Sony FE 24-105mm f/4 G OSS", "match": ["fe 24-105"], "points": [(24, -26, 54, 8), (50, 6, 30, 4), (105, 11, 34, 4)]},
-    {"id": "sony_fe_70_200_28gm", "brand": "Sony", "name": "Sony FE 70-200mm f/2.8 GM OSS", "match": ["fe 70-200"], "points": [(70, -4, 30, 3), (135, 6, 26, 2), (200, 8, 32, 2)]},
-    {"id": "sony_fe_20_18g", "brand": "Sony", "name": "Sony FE 20mm f/1.8 G", "match": ["fe 20mm f1.8"], "points": [(20, -14, 48, 5)]},
-    {"id": "sony_fe_24_14gm", "brand": "Sony", "name": "Sony FE 24mm f/1.4 GM", "match": ["fe 24mm f1.4"], "points": [(24, -10, 44, 4)]},
-    {"id": "sony_fe_35_14gm", "brand": "Sony", "name": "Sony FE 35mm f/1.4 GM", "match": ["fe 35mm f1.4"], "points": [(35, -8, 42, 4)]},
-    {"id": "sony_fe_35_18", "brand": "Sony", "name": "Sony FE 35mm f/1.8", "match": ["fe 35mm f1.8"], "points": [(35, -7, 38, 5)]},
-    {"id": "sony_fe_50_12gm", "brand": "Sony", "name": "Sony FE 50mm f/1.2 GM", "match": ["fe 50mm f1.2"], "points": [(50, -4, 40, 3)]},
-    {"id": "sony_fe_55_18za", "brand": "Sony", "name": "Sony FE 55mm f/1.8 ZA", "match": ["fe 55mm f1.8"], "points": [(55, 5, 36, 4)]},
-    {"id": "sony_fe_85_14gm", "brand": "Sony", "name": "Sony FE 85mm f/1.4 GM", "match": ["fe 85mm f1.4"], "points": [(85, 4, 36, 3)]},
-    {"id": "sony_fe_85_18", "brand": "Sony", "name": "Sony FE 85mm f/1.8", "match": ["fe 85mm f1.8"], "points": [(85, 5, 34, 3)]},
-    {"id": "sony_fe_90_28macro", "brand": "Sony", "name": "Sony FE 90mm f/2.8 Macro G OSS", "match": ["fe 90mm f2.8"], "points": [(90, 2, 24, 2)]},
-
-    # --- FUJIFILM FUJINON XF ---
-    {"id": "fuji_xf_10_24_4", "brand": "Fujifilm", "name": "Fujinon XF 10-24mm f/4 R OIS", "match": ["xf10-24", "xf 10-24"], "points": [(10, -28, 48, 8), (16, -8, 30, 4), (24, 4, 24, 3)]},
-    {"id": "fuji_xf_16_55_28", "brand": "Fujifilm", "name": "Fujinon XF 16-55mm f/2.8 R LM WR", "match": ["xf16-55", "xf 16-55"], "points": [(16, -22, 42, 6), (35, 4, 24, 3), (55, 8, 26, 2)]},
-    {"id": "fuji_xf_18_55", "brand": "Fujifilm", "name": "Fujinon XF 18-55mm f/2.8-4 R LM OIS", "match": ["xf18-55", "xf 18-55"], "points": [(18, -20, 40, 6), (35, 3, 24, 3), (55, 6, 24, 3)]},
-    {"id": "fuji_xf_50_140_28", "brand": "Fujifilm", "name": "Fujinon XF 50-140mm f/2.8 R LM OIS WR", "match": ["xf50-140", "xf 50-140"], "points": [(50, -3, 28, 2), (100, 5, 24, 2), (140, 7, 30, 2)]},
-    {"id": "fuji_xf_16_14", "brand": "Fujifilm", "name": "Fujinon XF 16mm f/1.4 R WR", "match": ["xf16mm f1.4", "xf 16mm f/1.4"], "points": [(16, -12, 40, 5)]},
-    {"id": "fuji_xf_18_14", "brand": "Fujifilm", "name": "Fujinon XF 18mm f/1.4 R LM WR", "match": ["xf18mm f1.4", "xf 18mm f/1.4"], "points": [(18, -10, 38, 4)]},
-    {"id": "fuji_xf_23_14", "brand": "Fujifilm", "name": "Fujinon XF 23mm f/1.4 R LM WR", "match": ["xf23mm f1.4", "xf 23mm f/1.4"], "points": [(23, -8, 36, 4)]},
-    {"id": "fuji_xf_23_2", "brand": "Fujifilm", "name": "Fujinon XF 23mm f/2 R WR", "match": ["xf23mm f2", "xf 23mm f/2"], "points": [(23, -14, 36, 4)]},
-    {"id": "fuji_xf_33_14", "brand": "Fujifilm", "name": "Fujinon XF 33mm f/1.4 R LM WR", "match": ["xf33mm f1.4", "xf 33mm f/1.4"], "points": [(33, -4, 32, 3)]},
-    {"id": "fuji_xf_35_14", "brand": "Fujifilm", "name": "Fujinon XF 35mm f/1.4 R", "match": ["xf35mm f1.4", "xf 35mm f/1.4"], "points": [(35, -6, 36, 4)]},
-    {"id": "fuji_xf_56_12", "brand": "Fujifilm", "name": "Fujinon XF 56mm f/1.2 R WR", "match": ["xf56mm f1.2", "xf 56mm f/1.2"], "points": [(56, 3, 34, 3)]},
-    {"id": "fuji_xf_80_28macro", "brand": "Fujifilm", "name": "Fujinon XF 80mm f/2.8 R LM OIS Macro", "match": ["xf80mm", "xf 80mm"], "points": [(80, 1, 22, 2)]},
-    {"id": "fuji_xf_90_2", "brand": "Fujifilm", "name": "Fujinon XF 90mm f/2 R LM WR", "match": ["xf90mm", "xf 90mm"], "points": [(90, 2, 28, 2)]},
-
-    # --- SIGMA ART / CONTEMPORARY ---
-    {"id": "sigma_14_24_28art", "brand": "Sigma", "name": "Sigma 14-24mm f/2.8 DG Art", "match": ["sigma 14-24", "14-24mm f2.8 dg"], "points": [(14, -20, 48, 6), (24, -5, 28, 3)]},
-    {"id": "sigma_24_70_28art", "brand": "Sigma", "name": "Sigma 24-70mm f/2.8 DG DN/HSM Art", "match": ["sigma 24-70", "24-70mm f2.8 dg"], "points": [(24, -22, 46, 6), (50, 7, 26, 3), (70, 11, 28, 3)]},
-    {"id": "sigma_28_70_28c", "brand": "Sigma", "name": "Sigma 28-70mm f/2.8 DG DN Contemporary", "match": ["sigma 28-70", "28-70mm f2.8 dg"], "points": [(28, -20, 48, 6), (50, 8, 28, 3), (70, 12, 30, 3)]},
-    {"id": "sigma_24_14art", "brand": "Sigma", "name": "Sigma 24mm f/1.4 DG Art", "match": ["sigma 24mm", "24mm f1.4 dg"], "points": [(24, -11, 46, 5)]},
-    {"id": "sigma_35_14art", "brand": "Sigma", "name": "Sigma 35mm f/1.4 DG Art", "match": ["sigma 35mm", "35mm f1.4 dg"], "points": [(35, -9, 44, 5)]},
-    {"id": "sigma_50_14art", "brand": "Sigma", "name": "Sigma 50mm f/1.4 DG Art", "match": ["sigma 50mm", "50mm f1.4 dg"], "points": [(50, -5, 40, 4)]},
-    {"id": "sigma_85_14art", "brand": "Sigma", "name": "Sigma 85mm f/1.4 DG Art", "match": ["sigma 85mm", "85mm f1.4 dg"], "points": [(85, 8, 38, 3)]},
-    {"id": "sigma_105_28macro", "brand": "Sigma", "name": "Sigma 105mm f/2.8 DG DN Macro Art", "match": ["sigma 105mm", "105mm f2.8 dg"], "points": [(105, 4, 28, 2)]},
-    {"id": "sigma_135_18art", "brand": "Sigma", "name": "Sigma 135mm f/1.8 DG Art", "match": ["sigma 135mm", "135mm f1.8 dg"], "points": [(135, 3, 30, 2)]},
-
-    # --- TAMRON ---
-    {"id": "tamron_17_28_28", "brand": "Tamron", "name": "Tamron 17-28mm f/2.8 Di III RXD", "match": ["17-28mm", "tamron 17-28"], "points": [(17, -24, 50, 7), (28, 4, 28, 3)]},
-    {"id": "tamron_28_75_28g2", "brand": "Tamron", "name": "Tamron 28-75mm f/2.8 Di III VXD G2", "match": ["28-75mm", "tamron 28-75"], "points": [(28, -20, 48, 6), (50, 8, 28, 3), (75, 11, 30, 3)]},
-    {"id": "tamron_35_150", "brand": "Tamron", "name": "Tamron 35-150mm f/2-2.8 Di III VXD", "match": ["35-150mm", "tamron 35-150"], "points": [(35, -14, 42, 5), (85, 8, 28, 3), (150, 10, 32, 3)]},
-    {"id": "tamron_70_180_28", "brand": "Tamron", "name": "Tamron 70-180mm f/2.8 Di III VXD", "match": ["70-180mm", "tamron 70-180"], "points": [(70, 5, 32, 3), (180, 10, 34, 3)]},
-    {"id": "tamron_24_70_g2", "brand": "Tamron", "name": "Tamron SP 24-70mm f/2.8 Di VC USD G2", "match": ["sp 24-70", "tamron 24-70"], "points": [(24, -19, 46, 6), (50, 6, 26, 3), (70, 9, 28, 3)]},
-    {"id": "tamron_90_28macro", "brand": "Tamron", "name": "Tamron SP 90mm f/2.8 Di Macro", "match": ["sp 90mm", "tamron 90mm"], "points": [(90, 2, 24, 2)]},
-
-    # --- VILTROX ---
-    {"id": "viltrox_13_14", "brand": "Viltrox", "name": "Viltrox AF 13mm f/1.4", "match": ["viltrox 13", "af 13/1.4"], "points": [(13, -18, 46, 6)]},
-    {"id": "viltrox_16_18", "brand": "Viltrox", "name": "Viltrox AF 16mm f/1.8 FE", "match": ["viltrox 16", "af 16/1.8"], "points": [(16, -15, 44, 5)]},
-    {"id": "viltrox_20_28", "brand": "Viltrox", "name": "Viltrox AF 20mm f/2.8", "match": ["viltrox 20", "af 20/2.8"], "points": [(20, -20, 48, 6)]},
-    {"id": "viltrox_23_14", "brand": "Viltrox", "name": "Viltrox AF 23mm f/1.4", "match": ["viltrox 23", "af 23/1.4"], "points": [(23, -12, 40, 6)]},
-    {"id": "viltrox_27_12pro", "brand": "Viltrox", "name": "Viltrox AF 27mm f/1.2 Pro", "match": ["viltrox 27", "af 27/1.2"], "points": [(27, -7, 36, 3)]},
-    {"id": "viltrox_33_14", "brand": "Viltrox", "name": "Viltrox AF 33mm f/1.4", "match": ["viltrox 33", "af 33/1.4"], "points": [(33, -6, 36, 5)]},
-    {"id": "viltrox_56_14", "brand": "Viltrox", "name": "Viltrox AF 56mm f/1.4", "match": ["viltrox 56", "af 56/1.4"], "points": [(56, 3, 34, 4)]},
-    {"id": "viltrox_75_12pro", "brand": "Viltrox", "name": "Viltrox AF 75mm f/1.2 Pro", "match": ["viltrox 75", "af 75/1.2"], "points": [(75, 4, 34, 3)]},
-    {"id": "viltrox_85_18", "brand": "Viltrox", "name": "Viltrox AF 85mm f/1.8", "match": ["viltrox 85", "af 85/1.8"], "points": [(85, 5, 34, 4)]},
-
-    # --- CANON EF ---
-    {"id": "canon_ef_16_35_28iii", "brand": "Canon", "name": "Canon EF 16-35mm f/2.8L III USM", "match": ["ef16-35", "ef 16-35"], "points": [(16, -22, 50, 7), (24, -6, 30, 4), (35, 5, 24, 3)]},
-    {"id": "canon_ef_24_70_28ii", "brand": "Canon", "name": "Canon EF 24-70mm f/2.8L II USM", "match": ["ef24-70", "ef 24-70"], "points": [(24, -18, 44, 6), (50, 6, 26, 3), (70, 9, 28, 3)]},
-    {"id": "canon_ef_70_200_28ii", "brand": "Canon", "name": "Canon EF 70-200mm f/2.8L IS II USM", "match": ["ef70-200", "ef 70-200"], "points": [(70, -5, 30, 3), (200, 9, 32, 2)]},
-    {"id": "canon_ef_35_14ii", "brand": "Canon", "name": "Canon EF 35mm f/1.4L II USM", "match": ["ef35mm f/1.4", "ef 35mm f/1.4"], "points": [(35, -9, 42, 4)]},
-    {"id": "canon_ef_50_12l", "brand": "Canon", "name": "Canon EF 50mm f/1.2L USM", "match": ["ef50mm f/1.2", "ef 50mm f/1.2"], "points": [(50, -8, 44, 5)]},
-    {"id": "canon_ef_85_12l", "brand": "Canon", "name": "Canon EF 85mm f/1.2L II USM", "match": ["ef85mm f/1.2", "ef 85mm f/1.2"], "points": [(85, 2, 38, 4)]},
-    {"id": "canon_ef_100_28l_macro", "brand": "Canon", "name": "Canon EF 100mm f/2.8L Macro IS USM", "match": ["ef100mm f/2.8", "ef 100mm f/2.8"], "points": [(100, 1, 22, 2)]},
+# Compact fallback if lensfun_db.json is absent
+FALLBACK_LENS_PROFILES: list[dict[str, Any]] = [
+    {"id": "nikon_24_70_28g", "brand": "Nikon", "name": "AF-S Nikkor 24-70mm f/2.8G ED", "crop": 1.0, "points": [[24, -18.0, 42.0, 0.0], [35, -4.0, 26.0, 0.0], [50, 6.0, 22.0, 0.0], [70, 9.0, 24.0, 0.0]]},
+    {"id": "canon_ef_24_70_28ii", "brand": "Canon", "name": "Canon EF 24-70mm f/2.8L II USM", "crop": 1.0, "points": [[24, -23.3, 75.0, 0.0], [50, 2.9, 72.8, 0.0], [70, 6.9, 66.5, 0.0]]},
+    {"id": "sony_fe_24_70_28gm", "brand": "Sony", "name": "Sony FE 24-70mm f/2.8 GM", "crop": 1.0, "points": [[24, -17.0, 46.0, 0.0], [50, 7.0, 26.0, 0.0], [70, 10.0, 28.0, 0.0]]},
+    {"id": "fuji_xf_16_55_28", "brand": "Fujifilm", "name": "Fujifilm XF16-55mmF2.8 R LM WR", "crop": 1.53, "points": [[16, -37.2, 42.0, 0.0], [35, 4.6, 24.0, 0.0], [55, 23.9, 26.0, 0.0]]},
 ]
+
+_PROFILES_CACHE: list[dict[str, Any]] | None = None
+
+_BRAND_ALIASES = {
+    "nikkor": "nikon",
+    "nikon": "nikon",
+    "canon": "canon",
+    "sony": "sony",
+    "fe": "sony",
+    "fujifilm": "fujifilm",
+    "fujinon": "fujifilm",
+    "fuji": "fujifilm",
+    "sigma": "sigma",
+    "tamron": "tamron",
+    "viltrox": "viltrox",
+    "zeiss": "zeiss",
+    "carl zeiss": "zeiss",
+    "samyang": "samyang",
+    "rokinon": "samyang",
+    "tokina": "tokina",
+    "voigtlander": "voigtländer",
+    "voigtländer": "voigtländer",
+}
+
+_STOP_TOKENS = {
+    "mm", "f", "ed", "vr", "ii", "iii", "iv", "usm", "stm", "is", "ois", "oss",
+    "wr", "lm", "r", "dg", "dn", "dc", "hsm", "ex", "di", "vc", "usd", "vxd",
+    "rxd", "af", "af-s", "af-p", "asph", "if", "macro", "lens", "nikkor",
+    "fujinon", "carl", "with", "extender", "converter", "zoom",
+}
+
+
+def _normalize_text(s: str) -> str:
+    s = (s or "").lower()
+    s = s.replace("voigtlander", "voigtländer")
+    s = re.sub(r"(\d+)\.0(?=\b|mm|-|/)", r"\1", s)
+    s = re.sub(r"(?<![a-z])f\s*/?\s*(\d+(?:\.\d+)?)", r" f/\1 ", s)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*mm", r" \1-\2mm ", s)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*mm", r" \1mm ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _extract_focal_sig(norm_text: str) -> str:
+    m = re.search(r"\b(\d+(?:\.\d+)?-\d+(?:\.\d+)?)mm\b", norm_text)
+    if m:
+        return m.group(1)
+    m = re.search(r"\b(\d+(?:\.\d+)?)mm\b", norm_text)
+    if m:
+        return m.group(1)
+    m = re.search(r"\b(\d+(?:\.\d+)?-\d+(?:\.\d+)?)\b", norm_text)
+    if m:
+        return m.group(1)
+    return ""
+
+
+def _extract_aperture_sig(norm_text: str) -> str:
+    m = re.search(r"f/(\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?)", norm_text)
+    return m.group(1) if m else ""
+
+
+def _extract_mount_tokens(norm_text: str) -> set[str]:
+    mounts: set[str] = set()
+    padded = f" {norm_text} "
+    if re.search(r"\brf-?s(?=\s|\d)", norm_text):
+        mounts.add("rf-s")
+    elif re.search(r"\brf(?=\s|\d)", norm_text):
+        mounts.add("rf")
+    if re.search(r"\bef-?s(?=\s|\d)", norm_text):
+        mounts.add("ef-s")
+    elif re.search(r"\bef-?m(?=\s|\d)", norm_text):
+        mounts.add("ef-m")
+    elif re.search(r"\bef(?=\s|\d)", norm_text):
+        mounts.add("ef")
+    if "nikkor z" in padded or " z " in padded or re.search(r"\bz(?=\d)", norm_text):
+        mounts.add("nikon_z")
+    if " dx " in padded:
+        mounts.add("nikon_dx")
+    if re.search(r"\bfe(?=\s|\d)", norm_text):
+        mounts.add("sony_fe")
+    if re.search(r"\bxf(?=\s|\d)", norm_text):
+        mounts.add("fuji_xf")
+    if re.search(r"\bxc(?=\s|\d)", norm_text):
+        mounts.add("fuji_xc")
+    if re.search(r"\bgf(?=\s|\d)", norm_text):
+        mounts.add("fuji_gf")
+    if "dg dn" in padded:
+        mounts.add("dg_dn")
+    if "dg hsm" in padded:
+        mounts.add("dg_hsm")
+    if "di iii" in padded:
+        mounts.add("di_iii")
+    if " gm" in padded:
+        mounts.add("sony_gm")
+    return mounts
+
+
+def _precompute_profile_meta(p: dict[str, Any]) -> dict[str, Any]:
+    norm = _normalize_text(p.get("name", ""))
+    tokens = {
+        t for t in re.findall(r"[a-z0-9./-]+", norm)
+        if len(t) >= 2 and t not in _STOP_TOKENS
+    }
+    p["_norm"] = norm
+    p["_brand_l"] = str(p.get("brand", "")).lower().strip()
+    p["_focal_sig"] = _extract_focal_sig(norm)
+    p["_ap_sig"] = _extract_aperture_sig(norm)
+    p["_mounts"] = _extract_mount_tokens(norm)
+    p["_tokens"] = tokens
+    return p
+
+
+def _load_custom_lensfun_xmls() -> list[dict[str, Any]]:
+    """Loads optional user Lensfun XML files from ~/.config/bagbridge/lensfun/."""
+    custom_dir = Path.home() / ".config" / "bagbridge" / "lensfun"
+    if not custom_dir.is_dir():
+        return []
+    out: list[dict[str, Any]] = []
+    for xml_path in sorted(custom_dir.glob("*.xml")):
+        try:
+            root = ET.parse(xml_path).getroot()
+        except Exception:
+            continue
+        for lens_el in root.findall(".//lens"):
+            maker = (lens_el.findtext("maker") or "Custom").strip()
+            model = (lens_el.findtext("model") or "").strip()
+            if not model:
+                continue
+            crop = float(lens_el.findtext("cropfactor") or 1.0)
+            cal = lens_el.find("calibration")
+            if cal is None:
+                continue
+            pts_by_f: dict[float, list[float]] = {}
+            for d_el in cal.findall("distortion"):
+                try:
+                    f = round(float(d_el.attrib.get("focal", "50")), 1)
+                    mdl = d_el.attrib.get("model", "")
+                    if mdl == "poly3":
+                        k_eq = float(d_el.attrib.get("k1", "0"))
+                    elif mdl == "ptlens":
+                        a = float(d_el.attrib.get("a", "0"))
+                        b = float(d_el.attrib.get("b", "0"))
+                        c = float(d_el.attrib.get("c", "0"))
+                        k_eq = a + b + c
+                    elif mdl == "poly5":
+                        k_eq = float(d_el.attrib.get("k1", "0")) + float(d_el.attrib.get("k2", "0"))
+                    else:
+                        continue
+                    dist = max(-100.0, min(100.0, round(k_eq * 1000.0, 1)))
+                    pts_by_f.setdefault(f, [f, 0.0, 0.0, 0.0])[1] = dist
+                except Exception:
+                    continue
+            for v_el in cal.findall("vignetting"):
+                try:
+                    f = round(float(v_el.attrib.get("focal", "50")), 1)
+                    k1 = float(v_el.attrib.get("k1", "0"))
+                    k2 = float(v_el.attrib.get("k2", "0"))
+                    k3 = float(v_el.attrib.get("k3", "0"))
+                    edge_drop = max(0.0, -(k1 + k2 + k3))
+                    vig = max(0.0, min(75.0, round(edge_drop * 100.0, 1)))
+                    if f in pts_by_f:
+                        pts_by_f[f][2] = max(pts_by_f[f][2], vig)
+                    else:
+                        pts_by_f[f] = [f, 0.0, vig, 0.0]
+                except Exception:
+                    continue
+            for t_el in cal.findall("tca"):
+                try:
+                    f = round(float(t_el.attrib.get("focal", "50")), 1)
+                    vr = float(t_el.attrib.get("vr", "1.0"))
+                    vb = float(t_el.attrib.get("vb", "1.0"))
+                    ca = max(-50.0, min(50.0, round(((vr - vb) * 0.5) * 50000.0, 1)))
+                    if f in pts_by_f:
+                        pts_by_f[f][3] = ca
+                except Exception:
+                    continue
+            if not pts_by_f:
+                continue
+            pts = [pts_by_f[k] for k in sorted(pts_by_f.keys())]
+            slug = re.sub(r"[^a-z0-9]+", "_", f"custom_{maker}_{model}".lower()).strip("_")
+            out.append(_precompute_profile_meta({
+                "id": slug,
+                "brand": maker,
+                "name": f"{maker} {model}" if not model.lower().startswith(maker.lower()) else model,
+                "crop": crop,
+                "points": pts,
+            }))
+    return out
+
+
+def _get_profiles() -> list[dict[str, Any]]:
+    global _PROFILES_CACHE
+    if _PROFILES_CACHE is not None:
+        return _PROFILES_CACHE
+
+    loaded: list[dict[str, Any]] = []
+    db_path = Path(__file__).resolve().parent / "lensfun_db.json"
+    if db_path.is_file():
+        try:
+            raw_list = json.loads(db_path.read_text(encoding="utf-8"))
+            if isinstance(raw_list, list) and raw_list:
+                loaded = [_precompute_profile_meta(dict(item)) for item in raw_list if isinstance(item, dict)]
+        except Exception:
+            loaded = []
+
+    if not loaded:
+        loaded = [_precompute_profile_meta(dict(item)) for item in FALLBACK_LENS_PROFILES]
+
+    # Merge any user custom Lensfun XML profiles
+    custom = _load_custom_lensfun_xmls()
+    if custom:
+        seen = {p["id"] for p in loaded}
+        for cp in custom:
+            if cp["id"] not in seen:
+                loaded.append(cp)
+                seen.add(cp["id"])
+
+    _PROFILES_CACHE = loaded
+    return _PROFILES_CACHE
 
 
 def _parse_focal_mm(focal_str: str | float | int | None) -> float:
@@ -116,7 +256,7 @@ def _parse_focal_mm(focal_str: str | float | int | None) -> float:
 
 
 def evaluate_profile_at_focal(profile: dict[str, Any], focal_mm: float = 0.0) -> dict[str, float]:
-    pts = profile.get("points") or [(50, 0, 0, 0)]
+    pts = profile.get("points") or [[50.0, 0.0, 0.0, 0.0]]
     if len(pts) == 1 or focal_mm <= 0:
         f0, d0, v0, c0 = pts[0]
         return {"distortion": float(d0), "vignette": float(v0), "ca": float(c0), "focal": float(focal_mm or f0)}
@@ -147,32 +287,99 @@ def list_lens_profiles() -> list[dict[str, Any]]:
             "id": p["id"],
             "brand": p["brand"],
             "name": p["name"],
+            "crop": p.get("crop", 1.0),
             "points": p["points"],
         }
-        for p in BUILTIN_LENS_PROFILES
+        for p in _get_profiles()
     ]
 
 
+def _detect_brand(text: str) -> str:
+    low = (text or "").lower()
+    for alias, canon in _BRAND_ALIASES.items():
+        if re.search(rf"\b{re.escape(alias)}\b", low):
+            return canon
+    return ""
+
+
 def match_lens_from_exif(exif: dict[str, Any]) -> dict[str, Any] | None:
-    """Trova automaticamente il profilo ottico migliore dai metadati EXIF (lens + camera + focalLength)."""
-    lens_str = str(exif.get("lens") or "").lower().strip()
-    cam_str = str(exif.get("camera") or "").lower().strip()
+    """
+    Matches EXIF lens + camera + focal length against the 827+ Lensfun database.
+    Uses normalized focal signature, aperture signature, brand/mount priority, and token overlap.
+    """
+    raw_lens = str(exif.get("lens") or "").strip()
+    raw_cam = str(exif.get("camera") or "").strip()
     focal_mm = _parse_focal_mm(exif.get("focalLength"))
-    if not lens_str:
+    if not raw_lens:
         return None
 
+    norm_lens = _normalize_text(raw_lens)
+    lens_brand = _detect_brand(raw_lens)
+    cam_brand = _detect_brand(raw_cam)
+    target_brand = lens_brand or cam_brand
+    q_focal = _extract_focal_sig(norm_lens)
+    q_ap = _extract_aperture_sig(norm_lens)
+    q_mounts = _extract_mount_tokens(norm_lens)
+    q_tokens = {
+        t for t in re.findall(r"[a-z0-9./-]+", norm_lens)
+        if len(t) >= 2 and t not in _STOP_TOKENS
+    }
+
     best: tuple[int, dict[str, Any]] | None = None
-    for p in BUILTIN_LENS_PROFILES:
+    for p in _get_profiles():
         score = 0
-        brand_l = p["brand"].lower()
-        if brand_l in lens_str:
-            score += 25
-        elif brand_l in cam_str and brand_l in ("nikon", "sony", "fujifilm", "canon"):
-            score += 10
-        for kw in p.get("match", []):
-            if kw.lower() in lens_str:
-                score += 60 + len(kw)
-        if score >= 60:
+        pb = p["_brand_l"]
+
+        # Brand match / mismatch penalty
+        if lens_brand:
+            if pb == lens_brand:
+                score += 40
+            else:
+                score -= 35
+        elif cam_brand:
+            if pb == cam_brand:
+                score += 22
+
+        # Exact focal signature (e.g. "24-70" or "50") is the strongest signal
+        pf = p["_focal_sig"]
+        if q_focal and pf:
+            if q_focal == pf:
+                score += 75
+            else:
+                # Wrong focal length/range → skip unless near-identical
+                continue
+        elif q_focal and not pf:
+            continue
+
+        # Aperture match (e.g. "2.8", "1.4", "3.5-5.6")
+        pa = p["_ap_sig"]
+        if q_ap and pa:
+            if q_ap == pa:
+                score += 45
+            elif q_ap.split("-")[0] == pa.split("-")[0]:
+                score += 14
+            else:
+                score -= 28
+
+        # Mount tokens (RF vs EF, Z vs F, XF vs GF, FE vs A)
+        pm = p["_mounts"]
+        if q_mounts and pm:
+            shared_m = q_mounts & pm
+            if shared_m:
+                score += 28 * len(shared_m)
+            else:
+                score -= 22
+
+        # General token overlap (e.g. "gm", "art", "wr", "vr", "ii", "iii")
+        shared_t = q_tokens & p["_tokens"]
+        if shared_t:
+            score += min(40, 10 * len(shared_t))
+
+        # Prefer full-frame or matching crop profiles slightly on tie
+        if len(p.get("points") or []) >= 3:
+            score += 2
+
+        if score >= 85:
             if best is None or score > best[0]:
                 best = (score, p)
 

@@ -65,6 +65,12 @@ def default_develop_settings() -> dict[str, Any]:
         "clarity": 0.0,          # -100..+100
         "structure": 0.0,        # -100..+100
         "sharpness": 0.0,        # 0..100
+        "denoise": {
+            "luma": 0.0,
+            "lumaDetail": 50.0,
+            "chroma": 0.0,
+            "chromaDetail": 50.0,
+        },
         "vignette": 0.0,         # -100..+100
         "lumaCurve": [[0.0, 0.0], [1.0, 1.0]],
         "rgbCurve": [[0.0, 0.0], [1.0, 1.0]],
@@ -962,18 +968,42 @@ def _decode_to_highres_jpeg(path: Path, max_size: int, quality: int = 98) -> byt
                 finally:
                     tmp_jpg.unlink(missing_ok=True)
 
-        # LibRaw (rawpy) full-resolution AHD demosaic (Windows 11 / Linux / fallback macOS se installato)
+        # LibRaw (rawpy) full-resolution demosaic (Windows 11 / Linux / fallback macOS)
+        # Detects 6x6 Fujifilm X-Trans CFA and uses Markesteijn 3-pass (AHD in LibRaw for X-Trans)
+        # + 1 median pass to eliminate color moire / "worms", and DCB/AHD + HighlightMode.Blend for Bayer.
         try:
             import rawpy  # type: ignore
             from PIL import Image
 
             with rawpy.imread(str(path)) as raw:
-                rgb = raw.postprocess(
-                    use_camera_wb=True,
-                    half_size=False,
-                    no_auto_bright=False,
-                    output_bps=8,
+                is_xtrans = (
+                    ext == ".raf"
+                    or (getattr(raw, "raw_pattern", None) is not None and tuple(raw.raw_pattern.shape) == (6, 6))
                 )
+                post_kw: dict[str, Any] = {
+                    "use_camera_wb": True,
+                    "half_size": False,
+                    "no_auto_bright": False,
+                    "output_bps": 8,
+                    "highlight_mode": rawpy.HighlightMode.Blend,
+                    "output_color": rawpy.ColorSpace.sRGB,
+                }
+                if is_xtrans:
+                    # In LibRaw, AHD on a 6x6 X-Trans CFA invokes Markesteijn 3-pass (same gold-standard used in Darktable)
+                    post_kw["demosaic_algorithm"] = rawpy.DemosaicAlgorithm.AHD
+                    post_kw["median_filter_passes"] = 1
+                else:
+                    post_kw["demosaic_algorithm"] = getattr(rawpy.DemosaicAlgorithm, "DCB", rawpy.DemosaicAlgorithm.AHD)
+                    post_kw["dcb_enhance"] = True
+                try:
+                    rgb = raw.postprocess(**post_kw)
+                except Exception:
+                    rgb = raw.postprocess(
+                        use_camera_wb=True,
+                        half_size=False,
+                        no_auto_bright=False,
+                        output_bps=8,
+                    )
             im = Image.fromarray(rgb)
             if eff_max > 0 and max(im.size) > eff_max:
                 im.thumbnail((eff_max, eff_max), Image.Resampling.LANCZOS)
