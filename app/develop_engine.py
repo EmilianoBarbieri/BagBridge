@@ -186,6 +186,7 @@ def default_develop_settings() -> dict[str, Any]:
             "smooth": 0.0,
         },
         "retouch": [],
+        "paths": [],
         "layers": [],
     }
 

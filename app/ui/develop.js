@@ -16,7 +16,7 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-  const MASK_RES = 1024;
+  const MASK_RES = 2048;
   const BAND_ORDER = ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "magenta"];
   const BAND_HUES = { red: 0.0, orange: 0.083, yellow: 0.166, green: 0.333, cyan: 0.5, blue: 0.64, purple: 0.775, magenta: 0.9 };
 
@@ -325,6 +325,7 @@
       lens: { enabled: false, auto: true, profile: "", distortion: 0, vignette: 0, ca: 0 },
       geometry: { vertical: 0, horizontal: 0, rotate: 0, aspect: 0, scale: 100, offsetX: 0, offsetY: 0, autoScale: true, guides: [] },
       retouch: [],
+      paths: [],
       layers: [],
     };
   }
@@ -333,6 +334,7 @@
     const d = defaultAdjustSettings();
     delete d.layers;
     delete d.retouch;
+    delete d.paths;
     delete d.crop;
     delete d.lens;
     delete d.geometry;
@@ -348,7 +350,8 @@
     currentExif: {},
     settings: defaultAdjustSettings(),
     activeLayerId: null, // null = Sfondo (globale), oppure id di un livello in settings.layers
-    maskCanvases: new Map(), // layerId -> HTMLCanvasElement (1024x1024 grayscale)
+    maskCanvases: new Map(), // layerId -> HTMLCanvasElement (2048x2048 grayscale)
+    maskSnapCache: new Map(), // layerId -> cached PNG dataUrl (instant Undo/History without re-encoding 2048px!)
     selectedPaths: new Set(),
     selectionAnchor: "",
     compareMode: true,
@@ -462,6 +465,11 @@
     historyRestoreSeq: 0,
     zoomToolMode: false,
     zoomScrubDrag: null,
+    penMode: false,
+    activePathId: null,
+    penSelPtIdx: -1,
+    penHover: null,
+    penDrag: null,
     // Tether & Overlay & Live View Studio
     tetherWatchTimer: null,
     tetherKnownFiles: new Set(),
@@ -2373,8 +2381,17 @@
   function snapshotMasks() {
     const out = {};
     (dev.settings.layers || []).forEach((l) => {
+      const cached = dev.maskSnapCache.get(l.id);
+      if (cached) {
+        out[l.id] = cached;
+        return;
+      }
       const c = dev.maskCanvases.get(l.id);
-      if (c) out[l.id] = c.toDataURL("image/png");
+      if (c) {
+        const u = c.toDataURL("image/png");
+        dev.maskSnapCache.set(l.id, u);
+        out[l.id] = u;
+      }
     });
     return out;
   }
@@ -2421,6 +2438,7 @@
           const g = c.getContext("2d");
           g.clearRect(0, 0, MASK_RES, MASK_RES);
           g.drawImage(im, 0, 0, MASK_RES, MASK_RES);
+          dev.maskSnapCache.set(lid, url);
           res();
         };
         im.onerror = res;
@@ -2516,6 +2534,7 @@
     const lyr = (dev.settings.layers || []).find((l) => l.id === layerId);
     if (!lyr) return;
     const dataUrl = c.toDataURL("image/png");
+    dev.maskSnapCache.set(layerId, dataUrl);
     fetch("/api/develop/mask/save", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2824,7 +2843,8 @@
     return out;
   }
 
-  // Color Guided Filter RGB 3x3 (He et al., TPAMI) — Calamita tratti grezzi e maschere sui bordi RGB reali!
+  // Fast Color Guided Matting RGB 3x3 (He & Sun, TPAMI) — Calcola i coefficienti a 512x512 (~40ms)
+  // e li valuta direttamente sui pixel RGB nitidi a 2048x2048 per bordi, capelli e scontorni taglienti al pixel!
   function applyColorGuidedRefine(srcMaskCanvas, dstMaskCanvas, srcImageCanvas, opts = {}) {
     if (!srcMaskCanvas || !dstMaskCanvas || !srcImageCanvas) return;
     const radiusPx = Math.max(2, Math.min(40, Number(opts.radius ?? 16)));
@@ -2832,7 +2852,6 @@
     const shiftPx = Math.max(-20, Math.min(20, Number(opts.shift ?? 0)));
     const featherPx = Math.max(0, Math.min(20, Number(opts.feather ?? 0)));
 
-    // Elaborazione a 512x512 per Color Guided 3x3 istantaneo (~45ms), poi trasferimento pulito a 1024x1024!
     const W = 512, H = 512, N = W * H;
     const mTmp = document.createElement("canvas"); mTmp.width = W; mTmp.height = H;
     mTmp.getContext("2d", { willReadFrequently: true }).drawImage(srcMaskCanvas, 0, 0, W, H);
@@ -2850,7 +2869,7 @@
       P = morphArray1D(P, W, H, Math.max(1, Math.round(Math.abs(shiftPx) * 0.55)), shiftPx > 0);
     }
 
-    // 2. Color Guided Filter RGB 3x3 (distingue bordi cromatici anche a parità di luminanza!)
+    // 2. Color Guided Filter RGB 3x3 (coefficienti aR, aG, aB, b)
     const R = new Float32Array(N), G = new Float32Array(N), B = new Float32Array(N);
     const RR = new Float32Array(N), RG = new Float32Array(N), RB = new Float32Array(N);
     const GG = new Float32Array(N), GB = new Float32Array(N), BB = new Float32Array(N);
@@ -2865,7 +2884,7 @@
     }
 
     const rWork = Math.max(2, Math.round(radiusPx * 0.65));
-    const eps = 0.0008 + (1 - contrastPct / 100) * 0.006;
+    const eps = 0.0006 + (1 - contrastPct / 100) * 0.0055;
 
     const mR = boxMean2D(R, W, H, rWork), mG = boxMean2D(G, W, H, rWork), mB = boxMean2D(B, W, H, rWork);
     const mP = boxMean2D(P, W, H, rWork);
@@ -2886,7 +2905,6 @@
       const cGP = mGP[i] - mG[i] * mP[i];
       const cBP = mBP[i] - mB[i] * mP[i];
 
-      // Inversione analitica matrice simmetrica 3x3
       const c00 = vGG * vBB - vGB * vGB;
       const c01 = vGB * vRB - vRG * vBB;
       const c02 = vRG * vGB - vGG * vRB;
@@ -2908,93 +2926,141 @@
     const maB = boxMean2D(aB, W, H, rWork);
     const mb = boxMean2D(bArr, W, H, rWork);
 
-    // 3. Nitidezza / Contrasto bordi (elimina gli aloni grigi e rende i bordi taglienti!)
-    const gain = 1.0 + (contrastPct / 100) * 5.8;
-    const outImg = mTmp.getContext("2d").createImageData(W, H);
-    const d = outImg.data;
-    for (let i = 0; i < N; i++) {
-      let q = maR[i] * R[i] + maG[i] * G[i] + maB[i] * B[i] + mb[i];
-      q = (q - 0.5) * gain + 0.5;
-      if (q < 0.02) q = 0;
-      else if (q > 0.98) q = 1;
-      const v = Math.max(0, Math.min(255, Math.round(q * 255)));
-      const j = i * 4;
-      d[j] = v; d[j + 1] = v; d[j + 2] = v; d[j + 3] = 255;
+    // 3. Valutazione High-Res (2048x2048) con upsampling bilineare dei coefficienti sui pixel RGB reali!
+    let hiRgb = (srcImageCanvas === dev.baseCanvas) ? getBasePxCache() : null;
+    if (!hiRgb) {
+      const hiC = document.createElement("canvas");
+      hiC.width = MASK_RES; hiC.height = MASK_RES;
+      hiC.getContext("2d", { willReadFrequently: true }).drawImage(srcImageCanvas, 0, 0, MASK_RES, MASK_RES);
+      hiRgb = hiC.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, MASK_RES, MASK_RES).data;
     }
-    mTmp.getContext("2d").putImageData(outImg, 0, 0);
 
-    // 4. Disegna sul canvas maschera 1024x1024 (con eventuale sfumatura finale solo se > 0)
-    const dstCtx = dstMaskCanvas.getContext("2d");
-    dstCtx.save();
-    dstCtx.clearRect(0, 0, MASK_RES, MASK_RES);
-    dstCtx.imageSmoothingEnabled = true;
-    dstCtx.imageSmoothingQuality = "high";
-    if (featherPx > 0) dstCtx.filter = `blur(${(featherPx * 0.9).toFixed(1)}px)`;
-    dstCtx.drawImage(mTmp, 0, 0, MASK_RES, MASK_RES);
-    dstCtx.restore();
+    const gain = 1.0 + (contrastPct / 100) * 5.8;
+    const dstCtx = dstMaskCanvas.getContext("2d", { willReadFrequently: true });
+    const outImg = dstCtx.createImageData(MASK_RES, MASK_RES);
+    const od = outImg.data;
+    const inv255 = 1 / 255;
+    const scaleX = (W - 1) / Math.max(1, MASK_RES - 1);
+    const scaleY = (H - 1) / Math.max(1, MASK_RES - 1);
+
+    for (let y = 0; y < MASK_RES; y++) {
+      const fy = y * scaleY;
+      const y0 = fy | 0;
+      const y1 = y0 < H - 1 ? y0 + 1 : y0;
+      const wy1 = fy - y0, wy0 = 1 - wy1;
+      const row0 = y0 * W, row1 = y1 * W;
+      const outRow = y * MASK_RES;
+      for (let x = 0; x < MASK_RES; x++) {
+        const fx = x * scaleX;
+        const x0 = fx | 0;
+        const x1 = x0 < W - 1 ? x0 + 1 : x0;
+        const wx1 = fx - x0, wx0 = 1 - wx1;
+        const w00 = wx0 * wy0, w10 = wx1 * wy0, w01 = wx0 * wy1, w11 = wx1 * wy1;
+        const i00 = row0 + x0, i10 = row0 + x1, i01 = row1 + x0, i11 = row1 + x1;
+
+        const cR = maR[i00] * w00 + maR[i10] * w10 + maR[i01] * w01 + maR[i11] * w11;
+        const cG = maG[i00] * w00 + maG[i10] * w10 + maG[i01] * w01 + maG[i11] * w11;
+        const cB = maB[i00] * w00 + maB[i10] * w10 + maB[i01] * w01 + maB[i11] * w11;
+        const cb = mb[i00] * w00 + mb[i10] * w10 + mb[i01] * w01 + mb[i11] * w11;
+
+        const j = (outRow + x) * 4;
+        let q = cR * (hiRgb[j] * inv255) + cG * (hiRgb[j + 1] * inv255) + cB * (hiRgb[j + 2] * inv255) + cb;
+        q = (q - 0.5) * gain + 0.5;
+        let v;
+        if (q <= 0.02) v = 0;
+        else if (q >= 0.98) v = 255;
+        else v = (q * 255 + 0.5) | 0;
+        od[j] = v; od[j + 1] = v; od[j + 2] = v; od[j + 3] = 255;
+      }
+    }
+
+    if (featherPx > 0) {
+      const fTmp = document.createElement("canvas");
+      fTmp.width = MASK_RES; fTmp.height = MASK_RES;
+      fTmp.getContext("2d").putImageData(outImg, 0, 0);
+      dstCtx.save();
+      dstCtx.clearRect(0, 0, MASK_RES, MASK_RES);
+      dstCtx.filter = `blur(${(featherPx * 1.4).toFixed(1)}px)`;
+      dstCtx.drawImage(fTmp, 0, 0, MASK_RES, MASK_RES);
+      dstCtx.restore();
+    } else {
+      dstCtx.putImageData(outImg, 0, 0);
+    }
   }
 
   function applyGuidedEdgeRefine(maskCanvas, srcCanvas, radius = 12, eps = 0.002) {
     applyColorGuidedRefine(maskCanvas, maskCanvas, srcCanvas, { radius, contrast: 55, shift: 0, feather: 0 });
   }
 
-  // Trimap Auto-Refine RGB (stile pro per Soggetto & Persona):
-  // Protegge l'interno solido del soggetto (erode) e lo sfondo puro (dilate),
-  // rifinendo con Color Guided Filter RGB 3x3 SOLO la fascia di contorno (capelli, abiti, sagome)!
+  // Trimap Auto-Refine RGB 2048px (protegge interno & sfondo puro, rifinisce SOLO i contorni a 2048x2048!)
   function applyTrimapAutoRefine(srcMaskCanvas, dstMaskCanvas, srcImageCanvas, opts = {}) {
     if (!srcMaskCanvas || !dstMaskCanvas || !srcImageCanvas) return;
     const bandR = Math.max(3, Math.min(20, Number(opts.bandRadius ?? 8)));
     const radius = Math.max(4, Math.min(24, Number(opts.radius ?? 10)));
     const contrast = Math.max(20, Math.min(100, Number(opts.contrast ?? 72)));
 
-    // 1. Calcola maschera rifinita RGB 3x3 su tutta la foto
+    // 1. Calcola maschera rifinita RGB Fast Guided Matting a piena risoluzione 2048x2048
     const refinedC = document.createElement("canvas");
     refinedC.width = MASK_RES; refinedC.height = MASK_RES;
     applyColorGuidedRefine(srcMaskCanvas, refinedC, srcImageCanvas, { radius, contrast, shift: 0, feather: 0 });
 
-    // 2. Calcola trimap automatica sui bordi a 512x512 (veloce e morbida nella transizione)
+    // 2. Calcola trimap fascia di contorno a 512x512 (~12ms), poi fonde direttamente a 2048x2048!
     const W = 512, H = 512, N = W * H;
-    const baseTmp = document.createElement("canvas"); baseTmp.width = W; baseTmp.height = H;
-    baseTmp.getContext("2d", { willReadFrequently: true }).drawImage(srcMaskCanvas, 0, 0, W, H);
-    const bPx = baseTmp.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
-
-    const refTmp = document.createElement("canvas"); refTmp.width = W; refTmp.height = H;
-    refTmp.getContext("2d", { willReadFrequently: true }).drawImage(refinedC, 0, 0, W, H);
-    const rPx = refTmp.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    const baseSmall = document.createElement("canvas"); baseSmall.width = W; baseSmall.height = H;
+    baseSmall.getContext("2d", { willReadFrequently: true }).drawImage(srcMaskCanvas, 0, 0, W, H);
+    const bPx = baseSmall.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
 
     const P = new Float32Array(N);
     for (let i = 0; i < N; i++) P[i] = bPx[i * 4] / 255;
-
     const dilated = morphArray1D(P, W, H, bandR, true);
     const eroded = morphArray1D(P, W, H, bandR, false);
     const edgeBand = new Float32Array(N);
     for (let i = 0; i < N; i++) edgeBand[i] = Math.max(0, Math.min(1, dilated[i] - eroded[i]));
     const smoothBand = boxMean2D(edgeBand, W, H, 3);
 
-    const outImg = baseTmp.getContext("2d").createImageData(W, H);
+    // 3. Blending diretto a 2048x2048 (zero downscaling!)
+    const origHi = srcMaskCanvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, MASK_RES, MASK_RES).data;
+    const refHi = refinedC.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, MASK_RES, MASK_RES).data;
+    const dCtx = dstMaskCanvas.getContext("2d", { willReadFrequently: true });
+    const outImg = dCtx.createImageData(MASK_RES, MASK_RES);
     const od = outImg.data;
-    for (let i = 0; i < N; i++) {
-      const origV = P[i];
-      const refV = rPx[i * 4] / 255;
-      const w = Math.max(0, Math.min(1, smoothBand[i] * 1.45));
-      // Interno puro (eroded > 0.96) -> bianco solido; Sfondo puro (dilated < 0.04) -> nero puro; Bordi -> Color Guided RGB!
-      let finalV;
-      if (eroded[i] >= 0.96 && w < 0.08) finalV = Math.max(origV, 0.99);
-      else if (dilated[i] <= 0.04 && w < 0.08) finalV = Math.min(origV, 0.01);
-      else finalV = origV * (1 - w) + refV * w;
-      if (finalV < 0.02) finalV = 0;
-      else if (finalV > 0.98) finalV = 1;
-      const v = Math.max(0, Math.min(255, Math.round(finalV * 255)));
-      const j = i * 4;
-      od[j] = v; od[j + 1] = v; od[j + 2] = v; od[j + 3] = 255;
-    }
-    baseTmp.getContext("2d").putImageData(outImg, 0, 0);
+    const inv255 = 1 / 255;
+    const scaleX = (W - 1) / Math.max(1, MASK_RES - 1);
+    const scaleY = (H - 1) / Math.max(1, MASK_RES - 1);
 
-    const dCtx = dstMaskCanvas.getContext("2d");
-    dCtx.clearRect(0, 0, MASK_RES, MASK_RES);
-    dCtx.imageSmoothingEnabled = true;
-    dCtx.imageSmoothingQuality = "high";
-    dCtx.drawImage(baseTmp, 0, 0, MASK_RES, MASK_RES);
+    for (let y = 0; y < MASK_RES; y++) {
+      const fy = y * scaleY;
+      const y0 = fy | 0, y1 = y0 < H - 1 ? y0 + 1 : y0;
+      const wy1 = fy - y0, wy0 = 1 - wy1;
+      const row0 = y0 * W, row1 = y1 * W;
+      const outRow = y * MASK_RES;
+      for (let x = 0; x < MASK_RES; x++) {
+        const fx = x * scaleX;
+        const x0 = fx | 0, x1 = x0 < W - 1 ? x0 + 1 : x0;
+        const wx1 = fx - x0, wx0 = 1 - wx1;
+        const w00 = wx0 * wy0, w10 = wx1 * wy0, w01 = wx0 * wy1, w11 = wx1 * wy1;
+        const i00 = row0 + x0, i10 = row0 + x1, i01 = row1 + x0, i11 = row1 + x1;
+
+        const sb = smoothBand[i00] * w00 + smoothBand[i10] * w10 + smoothBand[i01] * w01 + smoothBand[i11] * w11;
+        const er = eroded[i00] * w00 + eroded[i10] * w10 + eroded[i01] * w01 + eroded[i11] * w11;
+        const dl = dilated[i00] * w00 + dilated[i10] * w10 + dilated[i01] * w01 + dilated[i11] * w11;
+        const w = Math.max(0, Math.min(1, sb * 1.45));
+
+        const j = (outRow + x) * 4;
+        const origV = origHi[j] * inv255;
+        const refV = refHi[j] * inv255;
+        let finalV;
+        if (er >= 0.96 && w < 0.08) finalV = Math.max(origV, 0.99);
+        else if (dl <= 0.04 && w < 0.08) finalV = Math.min(origV, 0.01);
+        else finalV = origV * (1 - w) + refV * w;
+        let v;
+        if (finalV <= 0.02) v = 0;
+        else if (finalV >= 0.98) v = 255;
+        else v = (finalV * 255 + 0.5) | 0;
+        od[j] = v; od[j + 1] = v; od[j + 2] = v; od[j + 3] = 255;
+      }
+    }
+    dCtx.putImageData(outImg, 0, 0);
   }
 
   function morphMaskCanvas(maskCanvas, action) {
@@ -3492,12 +3558,12 @@
           refinedTag = " + Auto-Refine";
         }
         const engNames = {
-          "birefnet-fp32-native": "BiRefNet FP32 1024px",
-          "skyseg-native": "SkySeg Neurale",
-          "sam-vit-b-native": res.cached ? "Meta SAM (Istantaneo)" : "Meta SAM ViT-B",
-          "apple-vision-neural": "Apple Neural Engine 1024px",
-          "apple-vision-person": "Apple Vision Persona",
-          "apple-vision-face": "Apple Vision Volto",
+          "birefnet-fp32-native": "BiRefNet FP32 · 2048px",
+          "skyseg-native": "SkySeg · 2048px",
+          "sam-vit-b-native": res.cached ? "Meta SAM · 2048px" : "Meta SAM ViT-B · 2048px",
+          "apple-vision-neural": "Apple Neural Engine 2048px",
+          "apple-vision-person": "Apple Vision Persona 2048px",
+          "apple-vision-face": "Apple Vision Volto 2048px",
         };
         await applyMaskCanvasToNewAiLayer(mc, lbl, (engNames[res.engine] || res.engine || "AI Nativa 64-bit") + refinedTag);
         if (rawPreRefine && dev.activeLayerId) {
@@ -4151,6 +4217,11 @@
       }
     }
 
+    // 2c. Strumento Penna Bézier & Tracciati Vettoriali (con lente 4x durante la modifica!)
+    if (dev.penMode) {
+      drawPenHud(g, W, H);
+    }
+
     // Disegna il cerchio cursore per Pennello / Gomma / Polvere / Ripara / Clona
     if (dev.hudMouse && !dev.spaceDown) {
       const glC = $("#dev-gl-canvas");
@@ -4683,6 +4754,481 @@
       if (d <= 9) return { idx: i, end: "line" };
     }
     return null;
+  }
+
+  // ============================================================================
+  // STRUMENTO PENNA BÉZIER & TRACCIATI VETTORIALI (2048px MASCHERE & SCONTORNI)
+  // ============================================================================
+  function getVectorPaths() {
+    if (!Array.isArray(dev.settings.paths)) dev.settings.paths = [];
+    return dev.settings.paths;
+  }
+
+  function getActiveVectorPath() {
+    const list = getVectorPaths();
+    if (!list.length) return null;
+    if (dev.activePathId) {
+      const f = list.find((p) => p.id === dev.activePathId);
+      if (f) return f;
+    }
+    dev.activePathId = list[0].id;
+    return list[0];
+  }
+
+  function createNewVectorPath(selectNow = true) {
+    const list = getVectorPaths();
+    const isIt = window.BagBridgeI18n?.getLang?.() === "it";
+    const np = {
+      id: uid("path"),
+      name: `${isIt ? "Tracciato" : "Path"} ${list.length + 1}`,
+      closed: false,
+      points: [],
+    };
+    list.push(np);
+    if (selectNow) {
+      dev.activePathId = np.id;
+      dev.penSelPtIdx = -1;
+    }
+    renderPathsPanel();
+    drawHudOverlay();
+    return np;
+  }
+
+  function setPenMode(on) {
+    dev.penMode = Boolean(on);
+    dev.penDrag = null;
+    dev.penHover = null;
+    if (dev.penMode) {
+      dev.zoomToolMode = false;
+      dev.cropMode = false;
+      dev.geoGuideMode = false;
+      dev.wbPickMode = false; dev.cePickMode = false; dev.skinPickMode = false;
+      dev.maskTool = "none";
+      dev.retouchTool = "off";
+      $("#dev-btn-zoom-tool")?.classList.remove("active");
+      $("#dev-btn-crop-mode")?.classList.remove("active");
+      $("#dev-geo-guide-btn")?.classList.remove("active");
+      $("#dev-wb-picker")?.classList.remove("active");
+      $("#dev-cpick-btn")?.classList.remove("active");
+      $("#dev-skin-picker")?.classList.remove("active");
+      $$("[data-mtool]").forEach((b) => b.classList.remove("active"));
+      $$("[data-rtool]").forEach((b) => b.classList.toggle("active", b.dataset.rtool === "off"));
+      if (!getVectorPaths().length) createNewVectorPath(true);
+    }
+    $("#dev-pen-toggle")?.classList.toggle("active", dev.penMode);
+    $("#dev-pen-quick-btn")?.classList.toggle("active", dev.penMode);
+    $("#dev-canvas-stage")?.classList.toggle("pen-tool-active", dev.penMode);
+    applyZoomUi();
+    renderPathsPanel();
+    drawHudOverlay();
+  }
+
+  function renderPathsPanel() {
+    const listEl = $("#dev-paths-list");
+    const cntEl = $("#dev-pen-count");
+    const closeBtn = $("#dev-pen-close");
+    const paths = getVectorPaths();
+    const active = getActiveVectorPath();
+    const isIt = window.BagBridgeI18n?.getLang?.() === "it";
+    if (cntEl) cntEl.textContent = `${paths.length} ${isIt ? (paths.length === 1 ? "tracciato" : "tracciati") : (paths.length === 1 ? "path" : "paths")}`;
+    if (closeBtn) {
+      closeBtn.textContent = active?.closed
+        ? (isIt ? "◌ Apri" : "◌ Open")
+        : (isIt ? "◯ Chiudi" : "◯ Close");
+    }
+    if (!listEl) return;
+    if (!paths.length) {
+      listEl.innerHTML = `<div class="dev-path-empty">${isIt ? "Nessun tracciato · Attiva la Penna (P) e clicca sulla foto" : "No paths yet · Enable Pen Tool (P) and click on the photo"}</div>`;
+      return;
+    }
+    listEl.innerHTML = "";
+    paths.forEach((p) => {
+      const row = document.createElement("div");
+      row.className = "dev-path-row" + (active && p.id === active.id ? " active" : "");
+      const statusTxt = p.closed ? (isIt ? "Chiuso" : "Closed") : (isIt ? "Aperto" : "Open");
+      row.innerHTML = `<span class="dev-path-name">${p.name}</span><span class="dev-path-meta">${(p.points || []).length} pt · ${statusTxt}</span>`;
+      row.addEventListener("click", () => {
+        dev.activePathId = p.id;
+        dev.penSelPtIdx = -1;
+        if (!dev.penMode) setPenMode(true);
+        else { renderPathsPanel(); drawHudOverlay(); }
+      });
+      const renBtn = document.createElement("button");
+      renBtn.className = "dev-path-act";
+      renBtn.textContent = "✎";
+      renBtn.title = isIt ? "Rinomina tracciato" : "Rename path";
+      renBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        const nn = window.prompt(isIt ? "Nome tracciato:" : "Path name:", p.name);
+        if (nn && nn.trim()) {
+          p.name = nn.trim();
+          renderPathsPanel();
+          scheduleSidecarSave();
+        }
+      };
+      const delBtn = document.createElement("button");
+      delBtn.className = "dev-path-act del";
+      delBtn.textContent = "✕";
+      delBtn.title = isIt ? "Elimina tracciato" : "Delete path";
+      delBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        const arr = getVectorPaths();
+        const idx = arr.findIndex((x) => x.id === p.id);
+        if (idx >= 0) arr.splice(idx, 1);
+        if (dev.activePathId === p.id) dev.activePathId = arr[0]?.id || null;
+        dev.penSelPtIdx = -1;
+        renderPathsPanel();
+        drawHudOverlay();
+        scheduleSidecarSave();
+        pushHistory(isIt ? `Elimina tracciato: ${p.name}` : `Delete path: ${p.name}`);
+      };
+      row.appendChild(renBtn);
+      row.appendChild(delBtn);
+      listEl.appendChild(row);
+    });
+  }
+
+  function evalCubicPt(p0, p1, t) {
+    const mt = 1 - t;
+    const mt2 = mt * mt, t2 = t * t;
+    const a = mt2 * mt, b = 3 * mt2 * t, c = 3 * mt * t2, d = t2 * t;
+    return {
+      x: a * p0.x + b * p0.outX + c * p1.inX + d * p1.x,
+      y: a * p0.y + b * p0.outY + c * p1.inY + d * p1.y,
+    };
+  }
+
+  function subdivideCubicAt(p0, p1, t) {
+    const lerp = (a, b) => a + (b - a) * t;
+    const q0x = lerp(p0.x, p0.outX), q0y = lerp(p0.y, p0.outY);
+    const q1x = lerp(p0.outX, p1.inX), q1y = lerp(p0.outY, p1.inY);
+    const q2x = lerp(p1.inX, p1.x), q2y = lerp(p1.inY, p1.y);
+    const r0x = lerp(q0x, q1x), r0y = lerp(q0y, q1y);
+    const r1x = lerp(q1x, q2x), r1y = lerp(q1y, q2y);
+    const sx = lerp(r0x, r1x), sy = lerp(r0y, r1y);
+    p0.outX = q0x; p0.outY = q0y;
+    p1.inX = q2x; p1.inY = q2y;
+    return { x: sx, y: sy, inX: r0x, inY: r0y, outX: r1x, outY: r1y, broken: false };
+  }
+
+  function penNormToStage(nx, ny, cr, sr) {
+    return { x: (cr.left - sr.left) + nx * cr.width, y: (cr.top - sr.top) + ny * cr.height };
+  }
+
+  function hitTestPen(stageX, stageY) {
+    const path = getActiveVectorPath();
+    const glC = $("#dev-gl-canvas");
+    const stage = $("#dev-canvas-stage");
+    if (!path || !Array.isArray(path.points) || !path.points.length || !glC || !stage) return null;
+    const cr = glC.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+    if (cr.width < 10 || cr.height < 10) return null;
+    const pts = path.points;
+
+    // 1. Controlla prima le maniglie dei nodi (priorità al nodo selezionato o adiacenti)
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const pt = pts[i];
+      const showH = (i === dev.penSelPtIdx || i === pts.length - 1 || Math.abs(i - dev.penSelPtIdx) <= 1);
+      if (!showH) continue;
+      if (Math.hypot(pt.outX - pt.x, pt.outY - pt.y) > 1e-4) {
+        const s = penNormToStage(pt.outX, pt.outY, cr, sr);
+        if (Math.hypot(stageX - s.x, stageY - s.y) <= 10) return { type: "out", idx: i };
+      }
+      if (Math.hypot(pt.inX - pt.x, pt.inY - pt.y) > 1e-4) {
+        const s = penNormToStage(pt.inX, pt.inY, cr, sr);
+        if (Math.hypot(stageX - s.x, stageY - s.y) <= 10) return { type: "in", idx: i };
+      }
+    }
+
+    // 2. Controlla i punti di ancoraggio (priorità al punto 0 per chiusura rapida!)
+    if (!path.closed && pts.length >= 3) {
+      const s0 = penNormToStage(pts[0].x, pts[0].y, cr, sr);
+      if (Math.hypot(stageX - s0.x, stageY - s0.y) <= 12) return { type: "anchor", idx: 0, isCloseSnap: true };
+    }
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const s = penNormToStage(pts[i].x, pts[i].y, cr, sr);
+      if (Math.hypot(stageX - s.x, stageY - s.y) <= 10) return { type: "anchor", idx: i };
+    }
+
+    // 3. Controlla i segmenti Bézier (per inserire nuovi nodi lungo la curva!)
+    const segCount = path.closed ? pts.length : pts.length - 1;
+    let bestSeg = null;
+    for (let i = 0; i < segCount; i++) {
+      const p0 = pts[i], p1 = pts[(i + 1) % pts.length];
+      for (let step = 1; step < 24; step++) {
+        const t = step / 24;
+        const ep = evalCubicPt(p0, p1, t);
+        const s = penNormToStage(ep.x, ep.y, cr, sr);
+        const d = Math.hypot(stageX - s.x, stageY - s.y);
+        if (d <= 8 && (!bestSeg || d < bestSeg.dist)) {
+          bestSeg = { type: "curve", idx: i, t, dist: d };
+        }
+      }
+    }
+    return bestSeg;
+  }
+
+  function strokeVectorPathOnCtx(ctx, path, mapX, mapY) {
+    const pts = path?.points || [];
+    if (pts.length < 2) return;
+    ctx.beginPath();
+    ctx.moveTo(mapX(pts[0].x), mapY(pts[0].y));
+    const segCount = path.closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < segCount; i++) {
+      const p0 = pts[i], p1 = pts[(i + 1) % pts.length];
+      ctx.bezierCurveTo(
+        mapX(p0.outX), mapY(p0.outY),
+        mapX(p1.inX), mapY(p1.inY),
+        mapX(p1.x), mapY(p1.y)
+      );
+    }
+    if (path.closed) ctx.closePath();
+  }
+
+  function drawPenHud(g, W, H) {
+    const glC = $("#dev-gl-canvas");
+    const stage = $("#dev-canvas-stage");
+    if (!glC || !stage) return;
+    const cr = glC.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+    if (cr.width < 10 || cr.height < 10) return;
+    const ox = cr.left - sr.left, oy = cr.top - sr.top;
+    const mapX = (nx) => ox + nx * cr.width;
+    const mapY = (ny) => oy + ny * cr.height;
+
+    const paths = getVectorPaths();
+    const active = getActiveVectorPath();
+
+    // 1. Tracciati inattivi (discreti tratteggiati)
+    paths.forEach((p) => {
+      if (active && p.id === active.id) return;
+      if ((p.points || []).length < 2) return;
+      g.save();
+      g.strokeStyle = "rgba(148, 163, 184, 0.55)";
+      g.lineWidth = 1.2;
+      g.setLineDash([4, 4]);
+      strokeVectorPathOnCtx(g, p, mapX, mapY);
+      g.stroke();
+      g.restore();
+    });
+
+    if (!active) return;
+    const pts = active.points || [];
+
+    // 2. Curva principale attiva (alone scuro + ciano brillante ad alto contrasto)
+    if (pts.length >= 2) {
+      g.save();
+      g.strokeStyle = "rgba(0, 0, 0, 0.78)";
+      g.lineWidth = 3.2;
+      strokeVectorPathOnCtx(g, active, mapX, mapY);
+      g.stroke();
+      g.strokeStyle = "#38BDF8";
+      g.lineWidth = 1.7;
+      strokeVectorPathOnCtx(g, active, mapX, mapY);
+      g.stroke();
+      if (active.closed) {
+        g.fillStyle = "rgba(56, 189, 248, 0.09)";
+        g.fill();
+      }
+      g.restore();
+    }
+
+    // 3. Anteprima rubber-band verso il cursore se il tracciato è aperto
+    if (!active.closed && pts.length >= 1 && dev.hudMouse && !dev.penDrag && !dev.spaceDown) {
+      const last = pts[pts.length - 1];
+      const lx = mapX(last.x), ly = mapY(last.y);
+      const lox = mapX(last.outX), loy = mapY(last.outY);
+      const snapClose = dev.penHover?.isCloseSnap && pts.length >= 3;
+      const tx = snapClose ? mapX(pts[0].x) : dev.hudMouse.x;
+      const ty = snapClose ? mapY(pts[0].y) : dev.hudMouse.y;
+      g.save();
+      g.strokeStyle = snapClose ? "rgba(16, 185, 129, 0.85)" : "rgba(56, 189, 248, 0.55)";
+      g.lineWidth = 1.25;
+      g.setLineDash([5, 4]);
+      g.beginPath();
+      g.moveTo(lx, ly);
+      g.bezierCurveTo(lox, loy, tx, ty, tx, ty);
+      g.stroke();
+      g.restore();
+    }
+
+    // 4. Maniglie tangenti Bézier & punti di ancoraggio
+    pts.forEach((pt, idx) => {
+      const ax = mapX(pt.x), ay = mapY(pt.y);
+      const isSel = idx === dev.penSelPtIdx;
+      const isHov = dev.penHover?.type === "anchor" && dev.penHover.idx === idx;
+      const showHandles = isSel || idx === pts.length - 1 || (dev.penSelPtIdx >= 0 && Math.abs(idx - dev.penSelPtIdx) <= 1);
+
+      if (showHandles) {
+        [["in", pt.inX, pt.inY], ["out", pt.outX, pt.outY]].forEach(([kind, hxN, hyN]) => {
+          if (Math.hypot(hxN - pt.x, hyN - pt.y) < 1e-4) return;
+          const hx = mapX(hxN), hy = mapY(hyN);
+          const hot = (dev.penDrag?.type === kind && dev.penDrag.idx === idx) || (dev.penHover?.type === kind && dev.penHover.idx === idx);
+          g.save();
+          g.strokeStyle = "rgba(0, 0, 0, 0.72)"; g.lineWidth = 2.4;
+          g.beginPath(); g.moveTo(ax, ay); g.lineTo(hx, hy); g.stroke();
+          g.strokeStyle = pt.broken ? "#F59E0B" : "#38BDF8"; g.lineWidth = 1.25;
+          g.beginPath(); g.moveTo(ax, ay); g.lineTo(hx, hy); g.stroke();
+          g.fillStyle = hot ? "#FFFFFF" : (pt.broken ? "#F59E0B" : "#38BDF8");
+          g.strokeStyle = "#0F172A"; g.lineWidth = 1.5;
+          g.beginPath(); g.arc(hx, hy, hot ? 4.8 : 3.8, 0, Math.PI * 2); g.fill(); g.stroke();
+          g.restore();
+        });
+      }
+
+      // Nodo quadrato stile studio (verde sul punto 0 se pronto a chiudere!)
+      const isCloseHot = !active.closed && pts.length >= 3 && idx === 0 && dev.penHover?.isCloseSnap;
+      g.save();
+      if (isCloseHot) {
+        g.strokeStyle = "#10B981"; g.lineWidth = 2.2;
+        g.beginPath(); g.arc(ax, ay, 10, 0, Math.PI * 2); g.stroke();
+      }
+      const r = (isSel || isHov || isCloseHot) ? 4.8 : 3.8;
+      g.fillStyle = isCloseHot ? "#10B981" : (isSel ? "#38BDF8" : "#FFFFFF");
+      g.strokeStyle = isSel ? "#FFFFFF" : "#0F172A";
+      g.lineWidth = 1.6;
+      g.fillRect(ax - r, ay - r, r * 2, r * 2);
+      g.strokeRect(ax - r, ay - r, r * 2, r * 2);
+      g.restore();
+    });
+
+    // 5. Segnaposto punto su curva quando passi sopra un segmento per aggiungere un nodo
+    if (dev.penHover?.type === "curve" && !dev.penDrag && pts.length >= 2) {
+      const p0 = pts[dev.penHover.idx], p1 = pts[(dev.penHover.idx + 1) % pts.length];
+      if (p0 && p1) {
+        const ep = evalCubicPt(p0, p1, dev.penHover.t);
+        const sx = mapX(ep.x), sy = mapY(ep.y);
+        g.save();
+        g.fillStyle = "#10B981"; g.strokeStyle = "#FFFFFF"; g.lineWidth = 1.5;
+        g.beginPath(); g.arc(sx, sy, 4.5, 0, Math.PI * 2); g.fill(); g.stroke();
+        g.restore();
+      }
+    }
+
+    // 6. Lente d'ingrandimento 4x di precisione mentre trascini un ancoraggio o una maniglia!
+    if (dev.penDrag && dev.hudMouse && glC.width > 10 && glC.height > 10) {
+      const mx = dev.hudMouse.x, my = dev.hudMouse.y;
+      const u = (mx - ox) / cr.width, v = (my - oy) / cr.height;
+      if (u >= -0.05 && u <= 1.05 && v >= -0.05 && v <= 1.05) {
+        const lr = 54;
+        let lx = mx + lr + 24, ly = my - lr - 18;
+        if (lx + lr + 8 > W) lx = mx - lr - 24;
+        if (ly - lr < 8) ly = my + lr + 22;
+        lx = Math.max(lr + 8, Math.min(W - lr - 8, lx));
+        ly = Math.max(lr + 8, Math.min(H - lr - 8, ly));
+        const zoom = 4.0;
+        const patchW = (lr * 2) / zoom * (glC.width / cr.width);
+        const patchH = (lr * 2) / zoom * (glC.height / cr.height);
+        const sx = u * glC.width - patchW * 0.5;
+        const sy = v * glC.height - patchH * 0.5;
+        g.save();
+        g.beginPath(); g.arc(lx, ly, lr, 0, Math.PI * 2); g.closePath();
+        g.fillStyle = "#0A0A0D"; g.fill();
+        g.clip();
+        try {
+          g.imageSmoothingEnabled = false;
+          g.drawImage(glC, sx, sy, patchW, patchH, lx - lr, ly - lr, lr * 2, lr * 2);
+        } catch (_) {}
+        g.strokeStyle = "rgba(0,0,0,0.75)"; g.lineWidth = 2.4;
+        g.beginPath(); g.moveTo(lx - lr, ly); g.lineTo(lx + lr, ly); g.moveTo(lx, ly - lr); g.lineTo(lx, ly + lr); g.stroke();
+        g.strokeStyle = "#38BDF8"; g.lineWidth = 1.2;
+        g.beginPath(); g.moveTo(lx - lr, ly); g.lineTo(lx + lr, ly); g.moveTo(lx, ly - lr); g.lineTo(lx, ly + lr); g.stroke();
+        g.restore();
+        g.save();
+        g.strokeStyle = "#38BDF8"; g.lineWidth = 2.2;
+        g.beginPath(); g.arc(lx, ly, lr, 0, Math.PI * 2); g.stroke();
+        g.restore();
+      }
+    }
+  }
+
+  function applyActivePathToMask(withRgbRefine = false) {
+    const path = getActiveVectorPath();
+    const isIt = window.BagBridgeI18n?.getLang?.() === "it";
+    if (!path || (path.points || []).length < 3) {
+      window.BagBridgeAPI?.showToast?.(
+        isIt ? "Disegna almeno 3 punti con la Penna per creare una maschera!" : "Draw at least 3 points with the Pen Tool to create a mask!",
+        2600
+      );
+      return;
+    }
+    if (!path.closed) {
+      path.closed = true;
+      renderPathsPanel();
+    }
+
+    const featherPx = Math.max(0, Math.min(60, Number($("#dev-pen-feather")?.value ?? 1.5)));
+    const mode = $("#dev-pen-mask-op")?.value || "replace";
+    const invert = Boolean($("#dev-pen-invert")?.checked);
+
+    // Se nessun livello è attivo, crea automaticamente un nuovo livello di regolazione dedicato al tracciato!
+    if (!dev.activeLayerId) {
+      addLayer("adjust", `${isIt ? "Tracciato" : "Path"} · ${path.name}`, false);
+    }
+    const targetLid = dev.activeLayerId;
+    if (!targetLid) return;
+
+    // 1. Rasterizza la curva Bézier a piena risoluzione 2048x2048 con anti-aliasing sub-pixel
+    const rawC = document.createElement("canvas");
+    rawC.width = MASK_RES; rawC.height = MASK_RES;
+    const rg = rawC.getContext("2d", { willReadFrequently: true });
+    rg.fillStyle = invert ? "#FFFFFF" : "#000000";
+    rg.fillRect(0, 0, MASK_RES, MASK_RES);
+    rg.fillStyle = invert ? "#000000" : "#FFFFFF";
+    rg.imageSmoothingEnabled = true;
+    strokeVectorPathOnCtx(rg, path, (nx) => nx * MASK_RES, (ny) => ny * MASK_RES);
+    rg.fill("nonzero");
+
+    // 2. Eventuale sfumatura calibrata in pixel su 2048px
+    let shapeC = rawC;
+    if (featherPx > 0.05) {
+      shapeC = document.createElement("canvas");
+      shapeC.width = MASK_RES; shapeC.height = MASK_RES;
+      const fg = shapeC.getContext("2d", { willReadFrequently: true });
+      fg.fillStyle = invert ? "#FFFFFF" : "#000000";
+      fg.fillRect(0, 0, MASK_RES, MASK_RES);
+      fg.filter = `blur(${(featherPx * 1.4).toFixed(2)}px)`;
+      fg.drawImage(rawC, 0, 0, MASK_RES, MASK_RES);
+    }
+
+    // 3. Opzionale: RGB Trimap Auto-Refine 2048px sui bordi della foto
+    if (withRgbRefine && dev.baseCanvas) {
+      applyTrimapAutoRefine(shapeC, shapeC, dev.baseCanvas, { bandRadius: 6, radius: 10, contrast: 76 });
+    }
+
+    // 4. Compositing esatto pixel-per-pixel sulla maschera 2048x2048 del livello attivo
+    const mc = ensureLayerMaskCanvas(targetLid);
+    const mg = mc.getContext("2d", { willReadFrequently: true });
+    if (mode === "replace") {
+      mg.clearRect(0, 0, MASK_RES, MASK_RES);
+      mg.drawImage(shapeC, 0, 0, MASK_RES, MASK_RES);
+    } else {
+      const dstImg = mg.getImageData(0, 0, MASK_RES, MASK_RES);
+      const srcData = shapeC.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, MASK_RES, MASK_RES).data;
+      const dd = dstImg.data;
+      for (let i = 0; i < dd.length; i += 4) {
+        const a = dd[i], b = srcData[i];
+        let v = a;
+        if (mode === "add") v = a > b ? a : b;
+        else if (mode === "subtract") v = Math.max(0, a - b);
+        else if (mode === "intersect") v = a < b ? a : b;
+        dd[i] = v; dd[i + 1] = v; dd[i + 2] = v; dd[i + 3] = 255;
+      }
+      mg.putImageData(dstImg, 0, 0);
+    }
+
+    dev.refineBaseSnapshot = null;
+    if (!dev.showMaskOverlay) {
+      dev.showMaskOverlay = true;
+      $("#dev-btn-mask-ov")?.classList.add("active");
+    }
+    renderLayersPanel();
+    scheduleRender(true);
+    saveLayerMaskToDisk(targetLid);
+    scheduleSidecarSave();
+    pushHistory(withRgbRefine ? `Maschera Penna + RGB (${path.name})` : `Maschera Penna (${path.name})`);
+    window.BagBridgeAPI?.showToast?.(
+      isIt ? `Maschera 2048px creata da «${path.name}» (premi M per nascondere l'overlay rosso)` : `2048px mask created from "${path.name}" (press M to toggle red overlay)`,
+      2800
+    );
   }
 
   // ============================================================================
@@ -5232,6 +5778,7 @@
     updateCropReadout();
     const rc = $("#dev-retouch-count"); if (rc) rc.textContent = `${(root.retouch || []).length} punti`;
 
+    renderPathsPanel();
     drawLumaCurveEditor();
     $$(".dev-wheel-canvas").forEach((c) => drawColorWheel(c, s.colorBalance?.[c.dataset.wheel]));
     $$(".dev-wheel-luma").forEach((inp) => { inp.value = String(Number(s.colorBalance?.[inp.dataset.wheelLuma]?.l || 0)); });
@@ -5759,11 +6306,18 @@
       $("#dev-save-pill").textContent = meta.hasDevelop ? "Salvato ✓" : "";
 
       // Carica eventuali maschere PNG dei livelli salvati in BagBridge/Masks/
+      dev.maskSnapCache.clear();
       await Promise.all((dev.settings.layers || []).map((lyr) => new Promise((res) => {
         const mc = ensureLayerMaskCanvas(lyr.id, lyr.kind === "film");
         if (!lyr.maskFile) { res(); return; }
         const im = new Image();
-        im.onload = () => { const g = mc.getContext("2d"); g.clearRect(0, 0, MASK_RES, MASK_RES); g.drawImage(im, 0, 0, MASK_RES, MASK_RES); res(); };
+        im.onload = () => {
+          const g = mc.getContext("2d");
+          g.clearRect(0, 0, MASK_RES, MASK_RES);
+          g.drawImage(im, 0, 0, MASK_RES, MASK_RES);
+          dev.maskSnapCache.set(lyr.id, mc.toDataURL("image/png"));
+          res();
+        };
         im.onerror = res;
         im.src = `/api/develop/mask?path=${encodeURIComponent(path)}&file=${encodeURIComponent(lyr.maskFile)}&t=${Date.now()}`;
       })));
@@ -5851,9 +6405,10 @@
     if (dev.zoomFit) { dev.zoomScale = fit; dev.panX = 0; dev.panY = 0; } else clampPan(scale);
     c.style.width = `${dev.imgW}px`; c.style.height = `${dev.imgH}px`;
     c.style.transform = `translate(${dev.panX.toFixed(1)}px, ${dev.panY.toFixed(1)}px) scale(${scale.toFixed(4)})`;
-    const toolActive = dev.zoomToolMode || (dev.activeLayerId && dev.maskTool !== "none") || dev.retouchTool !== "off" || dev.wbPickMode || dev.cePickMode || dev.skinPickMode;
+    const toolActive = dev.penMode || dev.zoomToolMode || (dev.activeLayerId && dev.maskTool !== "none") || dev.retouchTool !== "off" || dev.wbPickMode || dev.cePickMode || dev.skinPickMode;
     stage.classList.toggle("pannable", dev.spaceDown || (!toolActive && !dev.zoomFit && scale > fit + 0.008));
     stage.classList.toggle("zoom-tool-active", Boolean(dev.zoomToolMode) && !dev.spaceDown);
+    stage.classList.toggle("pen-tool-active", Boolean(dev.penMode) && !dev.spaceDown);
     const zBtn = $("#dev-btn-zoom"), pctNum = Math.round(scale * 100);
     if (zBtn) zBtn.textContent = `${pctNum}%`;
     const zSlider = $("#dev-zoom-slider"); if (zSlider) zSlider.value = scaleToSlider(scale).toFixed(1);
@@ -8302,6 +8857,7 @@
       else if (sec === "denoise") { s.denoise = deepClone(d.denoise); }
       else if (sec === "lens") dev.settings.lens = d.lens;
       else if (sec === "geometry") { dev.settings.geometry = deepClone(d.geometry); syncGeoGuideUi(); drawHudOverlay(); }
+      else if (sec === "paths") { dev.settings.paths = []; dev.activePathId = null; dev.penSelPtIdx = -1; renderPathsPanel(); drawHudOverlay(); }
       else if (sec === "crop") { dev.settings.crop = deepClone(d.crop); updateCropReadout(); drawHudOverlay(); }
       syncControlsFromSettings(); onSettingsChanged(sec === "crop"); pushHistory(`Reset ${sec}`);
     }));
@@ -8693,6 +9249,37 @@
       sensInp.addEventListener("input", () => { dev.zoomSensitivity = Number(sensInp.value); $("#dev-zoom-sens-val").textContent = String(dev.zoomSensitivity); try { localStorage.setItem("bagbridge_zoom_sens", String(dev.zoomSensitivity)); } catch (_) {} });
     }
 
+    // Controlli Strumento Penna Bézier & Tracciati Vettoriali
+    $("#dev-pen-toggle")?.addEventListener("click", () => setPenMode(!dev.penMode));
+    $("#dev-pen-quick-btn")?.addEventListener("click", () => setPenMode(!dev.penMode));
+    $("#dev-pen-new")?.addEventListener("click", () => {
+      createNewVectorPath(true);
+      if (!dev.penMode) setPenMode(true);
+      scheduleSidecarSave();
+    });
+    $("#dev-pen-close")?.addEventListener("click", () => {
+      const p = getActiveVectorPath();
+      if (!p || (p.points || []).length < 2) return;
+      p.closed = !p.closed;
+      renderPathsPanel(); drawHudOverlay(); scheduleSidecarSave();
+      pushHistory(p.closed ? `Chiudi tracciato (${p.name})` : `Apri tracciato (${p.name})`);
+    });
+    $("#dev-pen-undo-pt")?.addEventListener("click", () => {
+      const p = getActiveVectorPath();
+      if (!p || !p.points?.length) return;
+      p.points.pop();
+      if (p.points.length < 3) p.closed = false;
+      dev.penSelPtIdx = p.points.length - 1;
+      renderPathsPanel(); drawHudOverlay(); scheduleSidecarSave();
+      pushHistory("Rimuovi punto tracciato");
+    });
+    $("#dev-pen-feather")?.addEventListener("input", (e) => {
+      const el = $("#dev-pen-feather-v");
+      if (el) el.textContent = String(Number(e.target.value));
+    });
+    $("#dev-pen-to-mask")?.addEventListener("click", () => applyActivePathToMask(false));
+    $("#dev-pen-to-mask-refine")?.addEventListener("click", () => applyActivePathToMask(true));
+
     // Barra Zoom Sviluppo + Strumento Puntatore Zoom Interattivo (Z · Clic / Alt+Clic / Scrubby Zoom)
     const setZoomToolMode = (on) => {
       dev.zoomToolMode = Boolean(on);
@@ -8778,6 +9365,79 @@
         e.preventDefault();
         panActive = true; panSX = e.clientX; panSY = e.clientY; panOX = dev.panX; panOY = dev.panY;
         stageEl.classList.add("panning");
+        return;
+      }
+
+      // 1a-bis. Strumento Penna Bézier Interattivo (P): clic angolo, trascina curva, Alt+trascina spezza maniglia, clic su curva inserisce nodo!
+      if (isLeft && dev.penMode) {
+        e.preventDefault();
+        const sr = stageEl.getBoundingClientRect();
+        const sxStage = e.clientX - sr.left, syStage = e.clientY - sr.top;
+        dev.hudMouse = { x: sxStage, y: syStage };
+        let path = getActiveVectorPath();
+        const hit = hitTestPen(sxStage, syStage);
+
+        if (hit && (hit.type === "in" || hit.type === "out") && path) {
+          dev.penSelPtIdx = hit.idx;
+          dev.penDrag = { type: hit.type, idx: hit.idx, moved: false };
+          drawHudOverlay();
+          return;
+        }
+        if (hit && hit.type === "anchor" && path) {
+          const pt = path.points[hit.idx];
+          if (hit.isCloseSnap && !path.closed && path.points.length >= 3) {
+            path.closed = true;
+            dev.penSelPtIdx = 0;
+            renderPathsPanel(); drawHudOverlay(); scheduleSidecarSave();
+            pushHistory(`Chiudi tracciato (${path.name})`);
+            return;
+          }
+          if (e.altKey) {
+            // Alt+Clic su un nodo: converte Curva <-> Spigolo netto
+            const hasH = Math.hypot(pt.outX - pt.x, pt.outY - pt.y) > 1e-4 || Math.hypot(pt.inX - pt.x, pt.inY - pt.y) > 1e-4;
+            if (hasH) {
+              pt.inX = pt.x; pt.inY = pt.y; pt.outX = pt.x; pt.outY = pt.y; pt.broken = false;
+            } else {
+              const prev = path.points[(hit.idx - 1 + path.points.length) % path.points.length];
+              const next = path.points[(hit.idx + 1) % path.points.length];
+              const tx = ((next?.x ?? pt.x) - (prev?.x ?? pt.x)) * 0.22;
+              const ty = ((next?.y ?? pt.y) - (prev?.y ?? pt.y)) * 0.22;
+              pt.outX = pt.x + tx; pt.outY = pt.y + ty;
+              pt.inX = pt.x - tx; pt.inY = pt.y - ty;
+              pt.broken = false;
+            }
+            dev.penSelPtIdx = hit.idx;
+            drawHudOverlay(); scheduleSidecarSave(); pushHistory("Converti nodo tracciato");
+            return;
+          }
+          dev.penSelPtIdx = hit.idx;
+          dev.penDrag = { type: "anchor", idx: hit.idx, startPt: { ...pt }, moved: false };
+          drawHudOverlay();
+          return;
+        }
+        if (hit && hit.type === "curve" && path) {
+          const p0 = path.points[hit.idx];
+          const p1 = path.points[(hit.idx + 1) % path.points.length];
+          const newPt = subdivideCubicAt(p0, p1, hit.t);
+          path.points.splice(hit.idx + 1, 0, newPt);
+          dev.penSelPtIdx = hit.idx + 1;
+          dev.penDrag = { type: "anchor", idx: hit.idx + 1, startPt: { ...newPt }, moved: true };
+          renderPathsPanel(); drawHudOverlay();
+          return;
+        }
+
+        // Clic su zona libera: aggiunge un nuovo punto di ancoraggio (se il tracciato attivo è chiuso, ne crea uno nuovo!)
+        const ptN = clientToNormImage(e.clientX, e.clientY);
+        if (!ptN) return;
+        if (!path || path.closed) {
+          path = createNewVectorPath(true);
+        }
+        const added = { x: ptN.nx, y: ptN.ny, inX: ptN.nx, inY: ptN.ny, outX: ptN.nx, outY: ptN.ny, broken: false };
+        path.points.push(added);
+        const newIdx = path.points.length - 1;
+        dev.penSelPtIdx = newIdx;
+        dev.penDrag = { type: "new", idx: newIdx, moved: false };
+        renderPathsPanel(); drawHudOverlay();
         return;
       }
 
@@ -9016,6 +9676,15 @@
     stageEl?.addEventListener("mousemove", (e) => {
       const sr = stageEl.getBoundingClientRect();
       dev.hudMouse = { x: e.clientX - sr.left, y: e.clientY - sr.top };
+      if (dev.penMode && !dev.penDrag) {
+        const hitP = hitTestPen(dev.hudMouse.x, dev.hudMouse.y);
+        dev.penHover = hitP;
+        if (hitP) {
+          stageEl.style.cursor = hitP.type === "curve" ? "copy" : "pointer";
+        } else {
+          stageEl.style.cursor = "crosshair";
+        }
+      }
       if (dev.geoGuideMode && !dev.geoGuideDrag) {
         const hit = hitTestGeoGuide(dev.hudMouse.x, dev.hudMouse.y);
         dev.geoGuideHover = hit;
@@ -9149,6 +9818,54 @@
     stageEl?.addEventListener("mouseleave", () => { dev.hudMouse = null; drawHudOverlay(); });
 
     window.addEventListener("mousemove", (e) => {
+      if (dev.penDrag) {
+        const path = getActiveVectorPath();
+        const pt = path?.points?.[dev.penDrag.idx];
+        const cr = $("#dev-gl-canvas")?.getBoundingClientRect();
+        const sr = stageEl?.getBoundingClientRect();
+        if (pt && cr && cr.width > 4 && sr) {
+          dev.hudMouse = { x: e.clientX - sr.left, y: e.clientY - sr.top };
+          const nx = Math.max(-0.05, Math.min(1.05, (e.clientX - cr.left) / cr.width));
+          const ny = Math.max(-0.05, Math.min(1.05, (e.clientY - cr.top) / cr.height));
+          dev.penDrag.moved = true;
+          if (dev.penDrag.type === "new") {
+            pt.outX = nx; pt.outY = ny;
+            pt.inX = pt.x * 2 - nx; pt.inY = pt.y * 2 - ny;
+            pt.broken = false;
+          } else if (dev.penDrag.type === "anchor") {
+            const dx = nx - pt.x, dy = ny - pt.y;
+            pt.x = nx; pt.y = ny;
+            pt.inX += dx; pt.inY += dy;
+            pt.outX += dx; pt.outY += dy;
+          } else if (dev.penDrag.type === "out") {
+            pt.outX = nx; pt.outY = ny;
+            if (e.altKey) pt.broken = true;
+            if (!pt.broken) {
+              const inLen = Math.hypot(pt.inX - pt.x, pt.inY - pt.y);
+              const outLen = Math.hypot(nx - pt.x, ny - pt.y);
+              if (outLen > 1e-5) {
+                const lenUse = inLen > 1e-4 ? inLen : outLen;
+                pt.inX = pt.x - ((nx - pt.x) / outLen) * lenUse;
+                pt.inY = pt.y - ((ny - pt.y) / outLen) * lenUse;
+              }
+            }
+          } else if (dev.penDrag.type === "in") {
+            pt.inX = nx; pt.inY = ny;
+            if (e.altKey) pt.broken = true;
+            if (!pt.broken) {
+              const outLen = Math.hypot(pt.outX - pt.x, pt.outY - pt.y);
+              const inLen = Math.hypot(nx - pt.x, ny - pt.y);
+              if (inLen > 1e-5) {
+                const lenUse = outLen > 1e-4 ? outLen : inLen;
+                pt.outX = pt.x - ((nx - pt.x) / inLen) * lenUse;
+                pt.outY = pt.y - ((ny - pt.y) / inLen) * lenUse;
+              }
+            }
+          }
+          drawHudOverlay();
+        }
+        return;
+      }
       if (dev.zoomScrubDrag) {
         const dx = e.clientX - dev.zoomScrubDrag.startX;
         if (Math.abs(dx) > 4) dev.zoomScrubDrag.moved = true;
@@ -9205,6 +9922,16 @@
     });
 
     window.addEventListener("mouseup", () => {
+      if (dev.penDrag) {
+        const pd = dev.penDrag;
+        dev.penDrag = null;
+        drawHudOverlay();
+        scheduleSidecarSave();
+        if (pd.type === "new" || pd.moved) {
+          pushHistory(pd.type === "new" ? "Punto tracciato Penna" : "Modifica tracciato Penna");
+        }
+        return;
+      }
       if (dev.zoomScrubDrag) {
         const zd = dev.zoomScrubDrag;
         dev.zoomScrubDrag = null;
@@ -9282,6 +10009,7 @@
         return;
       }
       if (dev.cropMode) { setCropMode(false, true); return; }
+      if (dev.penMode) return;
       if (dev.wbPickMode || dev.cePickMode || dev.skinPickMode || dev.normPickMode !== "off" || dev.spaceDown || dev.retouchTool !== "off" || (dev.activeLayerId && dev.maskTool !== "none") || e.target.closest("#dev-split-bar")) return;
       if (dev.zoomFit) setZoomAtPoint(1.0, e.clientX, e.clientY);
       else { dev.zoomFit = true; dev.panX = 0; dev.panY = 0; applyZoomUi(); }
@@ -9715,6 +10443,20 @@
     $("#dev-canvas-stage")?.addEventListener("contextmenu", (e) => {
       if (!dev.currentPath) return;
       e.preventDefault();
+      if (dev.penMode) {
+        const sr = stageEl.getBoundingClientRect();
+        const hitP = hitTestPen(e.clientX - sr.left, e.clientY - sr.top);
+        const path = getActiveVectorPath();
+        if (hitP && hitP.type === "anchor" && path && path.points?.[hitP.idx]) {
+          path.points.splice(hitP.idx, 1);
+          if (path.points.length < 3) path.closed = false;
+          dev.penSelPtIdx = Math.min(hitP.idx, path.points.length - 1);
+          dev.penHover = null;
+          renderPathsPanel(); drawHudOverlay(); scheduleSidecarSave();
+          pushHistory("Elimina punto tracciato");
+        }
+        return;
+      }
       if (dev.geoGuideMode) {
         const sr = stageEl.getBoundingClientRect();
         const hit = hitTestGeoGuide(e.clientX - sr.left, e.clientY - sr.top);
@@ -10208,7 +10950,26 @@
           hideBrushContextMenu(); hideDevCtxMenu();
           if (dev.geoGuideMode) setGeoGuideMode(false);
           if (dev.zoomToolMode) setZoomToolMode(false);
+          if (dev.penMode) setPenMode(false);
         }
+        if ((e.key === "Backspace" || e.key === "Delete") && dev.penMode) {
+          const path = getActiveVectorPath();
+          if (path && dev.penSelPtIdx >= 0 && path.points?.[dev.penSelPtIdx]) {
+            e.preventDefault();
+            path.points.splice(dev.penSelPtIdx, 1);
+            if (path.points.length < 3) path.closed = false;
+            dev.penSelPtIdx = Math.min(dev.penSelPtIdx, path.points.length - 1);
+            renderPathsPanel(); drawHudOverlay(); scheduleSidecarSave();
+            pushHistory("Elimina punto tracciato");
+            return;
+          }
+        }
+        if (e.key === "Enter" && dev.penMode) {
+          e.preventDefault();
+          applyActivePathToMask(false);
+          return;
+        }
+        if (k === "p") { e.preventDefault(); setPenMode(!dev.penMode); return; }
         if (k === "z") { e.preventDefault(); setZoomToolMode(!dev.zoomToolMode); return; }
         if (k === "m") { e.preventDefault(); $("#dev-btn-mask-ov")?.click(); return; }
         if (k === "b" && dev.activeLayerId) { e.preventDefault(); setMaskTool("brush"); return; }

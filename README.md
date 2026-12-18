@@ -6,13 +6,13 @@
   <p><em>Da un fotografo per fotografi — Sviluppo RAW GPU non distruttivo, DAM visivo, Maschere AI 100% offline e Tethering USB PTP, 100% Open Source</em></p>
 
   <p>
-    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Mac_ARM_v2.24.0_beta.dmg"><img src="https://img.shields.io/badge/Download-Mac%20ARM64%20%28Most%20Stable%29-10B981?style=for-the-badge&logo=apple" alt="Download Mac ARM64" /></a>
-    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Mac_INTEL_v2.24.0_beta.dmg"><img src="https://img.shields.io/badge/Download-Mac%20Intel%20%28Early%20Beta%29-F59E0B?style=for-the-badge&logo=apple" alt="Download Mac Intel" /></a>
-    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Windows_11_v2.24.0_Standalone.zip"><img src="https://img.shields.io/badge/Download-Windows%2011%20Standalone%20ZIP-0EA5E9?style=for-the-badge&logo=windows" alt="Download Windows 11 Standalone ZIP" /></a>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.25.0-beta/BagBridge_Mac_ARM_v2.25.0_beta.dmg"><img src="https://img.shields.io/badge/Download-Mac%20ARM64%20%28Most%20Stable%29-10B981?style=for-the-badge&logo=apple" alt="Download Mac ARM64" /></a>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.25.0-beta/BagBridge_Mac_INTEL_v2.25.0_beta.dmg"><img src="https://img.shields.io/badge/Download-Mac%20Intel%20%28Early%20Beta%29-F59E0B?style=for-the-badge&logo=apple" alt="Download Mac Intel" /></a>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.25.0-beta/BagBridge_Windows_11_v2.25.0_Standalone.zip"><img src="https://img.shields.io/badge/Download-Windows%2011%20Standalone%20ZIP-0EA5E9?style=for-the-badge&logo=windows" alt="Download Windows 11 Standalone ZIP" /></a>
   </p>
   <p>
     <a href="https://emilianobarbieri.github.io/BagBridge/"><img src="https://img.shields.io/badge/Website-GitHub%20Pages-0EA5E9?style=for-the-badge" alt="Website" /></a>
-    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases"><img src="https://img.shields.io/badge/Releases-v2.24.0--beta-3B82F6?style=for-the-badge" alt="Releases" /></a>
+    <a href="https://github.com/EmilianoBarbieri/BagBridge/releases"><img src="https://img.shields.io/badge/Releases-v2.25.0--beta-3B82F6?style=for-the-badge" alt="Releases" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6366F1?style=for-the-badge" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Workflow-Sidecar--Only-38BDF8?style=for-the-badge" alt="Sidecar-Only" />
   </p>
@@ -32,11 +32,11 @@ Every edit, layer mask, high-resolution preview, and rendered library thumbnail 
 
 > **Important note on development maturity:** BagBridge is primarily developed and tested on **macOS Apple Silicon (`arm64`)**. The **macOS Intel** and **Windows 11** builds are currently at an earlier stage of development and have received less real-world testing.
 
-| Platform | Status | Direct Download (`v2.24.0-beta`) | Notes |
+| Platform | Status | Direct Download (`v2.25.0-beta`) | Notes |
 |---|---|---|---|
-| **macOS Apple Silicon (`arm64`)** | **Most Stable (Recommended)** | [**`BagBridge_Mac_ARM_v2.24.0_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Mac_ARM_v2.24.0_beta.dmg) *(448.6 MB)* | Primary development and daily field-testing platform. Self-contained `.dmg` with **Unified LibRaw 0.22.2** (default, identical to Windows!) + optional **macOS CoreImage Metal GPU** toggle, Tether & AI engines, bundled CPython 3.11, 827 Lensfun profiles & ONNX models. |
-| **macOS Intel (`x86_64`, macOS 12+)** | **Early Beta** | [**`BagBridge_Mac_INTEL_v2.24.0_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Mac_INTEL_v2.24.0_beta.dmg) *(458.0 MB)* | Earlier stage of development with less field testing than Apple Silicon. Self-contained `x86_64` `.dmg` with **Unified LibRaw 0.21.4** + optional macOS CoreImage toggle & bundled CPython 3.11 for WebGL 1.0 workstations. |
-| **Windows 11 (`x64`)** | **Beta (All-in-One Standalone)** | [**`BagBridge_Windows_11_v2.24.0_Standalone.zip`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Windows_11_v2.24.0_Standalone.zip) *(570.6 MB)* | **Zero setup required!** Self-contained native `BagBridge.exe` with bundled CPython 3.11, **Unified LibRaw 0.22.2** (Markesteijn 3-pass X-Trans + DCB Bayer), DirectML GPU AI (NVIDIA/AMD/Intel), 827 Lensfun profiles, HEIC/AVIF, PDFium & all 4 offline ONNX models. Extract anywhere & double-click `BagBridge.exe`. |
+| **macOS Apple Silicon (`arm64`)** | **Most Stable (Recommended)** | [**`BagBridge_Mac_ARM_v2.25.0_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.25.0-beta/BagBridge_Mac_ARM_v2.25.0_beta.dmg) *(448.5 MB)* | Primary development and daily field-testing platform. Self-contained `.dmg` with **Unified LibRaw 0.22.2** (default, identical to Windows!) + optional **macOS CoreImage Metal GPU** toggle, **2048×2048 AI/Pen Masks**, Tether & AI engines, bundled CPython 3.11, 827 Lensfun profiles & ONNX models. |
+| **macOS Intel (`x86_64`, macOS 12+)** | **Early Beta** | [**`BagBridge_Mac_INTEL_v2.25.0_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.25.0-beta/BagBridge_Mac_INTEL_v2.25.0_beta.dmg) *(457.9 MB)* | Earlier stage of development with less field testing than Apple Silicon. Self-contained `x86_64` `.dmg` with **Unified LibRaw 0.21.4** + optional macOS CoreImage toggle, **2048×2048 AI/Pen Masks** & bundled CPython 3.11 for WebGL 1.0 workstations. |
+| **Windows 11 (`x64`)** | **Beta (All-in-One Standalone)** | [**`BagBridge_Windows_11_v2.25.0_Standalone.zip`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.25.0-beta/BagBridge_Windows_11_v2.25.0_Standalone.zip) *(570.6 MB)* | **Zero setup required!** Self-contained native `BagBridge.exe` with bundled CPython 3.11, **Unified LibRaw 0.22.2** (Markesteijn 3-pass X-Trans + DCB Bayer), **2048×2048 AI/Pen Masks**, DirectML GPU AI (NVIDIA/AMD/Intel), 827 Lensfun profiles, HEIC/AVIF, PDFium & all 4 offline ONNX models. Extract anywhere & double-click `BagBridge.exe`. |
 
 ---
 
@@ -65,12 +65,14 @@ Every edit, layer mask, high-resolution preview, and rendered library thumbnail 
 - **GPU Noise Reduction (Luminance & Chroma Denoise)**: Real-time edge-preserving bilateral YCbCr luminance & color noise reduction (`Luminance`, `Luma Detail`, `Color (Chroma)`, `Color Detail`) running before sharpening on both global edits and local masked layers.
 - **Instant Undo / Redo & Collapsible Edit History**: Zero-lag `Cmd/Ctrl+Z` & `Cmd/Ctrl+Shift+Z` / `Ctrl+Y` (native menu + slider-safe shortcuts, skipping full base re-uploads when geometry is unchanged), prominent studio curved Undo/Redo arrows, and a collapsible/resizable **Edit History** drawer right inside the Develop left column.
 - **Interactive Zoom Pointer & Library Quick-Preview Zoom/Pan**: Visual Zoom Pointer tool (`Z`, click / Alt+click / scrubby drag) alongside the continuous zoom slider, plus full smooth Zoom & Pan (wheel, slider, scrubby zoom, drag-to-pan, double-click 100%) inside the Library Lightbox preview.
-- **Unlimited Adjustment Layers & Masks**: Linear & radial gradients, Luma Range, Color Range mask selection, Mask Brush/Eraser with **Auto-Refine RGB**, right-click brush popover, keyboard shortcuts (`[` / `]`, `Shift + [` / `]`, `Ctrl+Opt+Drag` / `Alt+Right-Drag`), and `M` mask overlay toggle.
-- **100% Offline AI Masking (MIT / Apache-2.0)**:
+- **Unlimited 2048×2048 Adjustment Layers, Bézier Pen Tool & Saved Vector Paths**:
+  - **Interactive Bézier Pen Tool (`P`)**: Draw sharp corners, smooth cubic Bézier curves, `Alt+Drag` broken handles, click-to-insert nodes (De Casteljau subdivision), live **4× precision loupe**, multiple named vector paths saved non-destructively in `.bagdev.json`, and 1-click conversion to **2048×2048** layer masks (`Replace / Add / Subtract / Intersect`, `Invert`, `Feather px`, plus optional **2048px RGB Auto-Refine**).
+  - **2048×2048 Ultra-Sharp Masks**: Linear & radial gradients, Luma Range, Color Range mask selection, Mask Brush/Eraser with **2048px Auto-Mask RGB**, right-click brush popover, keyboard shortcuts (`[` / `]`, `Shift + [` / `]`, `Ctrl+Opt+Drag` / `Alt+Right-Drag`), and `M` mask overlay toggle.
+- **100% Offline AI Masking + 2048px Fast RGB Guided Matting (MIT / Apache-2.0)**:
   - **Subject / Background** (`BiRefNet FP32` · MIT)
   - **Find Object AI (Box & Click)** (`Meta SAM ViT-B` · Apache-2.0)
   - **Sky Mask** (`SkySeg U²-Net` · Apache-2.0)
-  - **AI Auto-Refine** edge refinement + Apple Vision Neural Engine fallback on macOS / DirectML GPU acceleration on Windows.
+  - **2048×2048 Fast Color Guided Matting (He & Sun)** + native **2048px Apple Vision Neural Engine** on macOS / DirectML GPU acceleration on Windows.
 - **Free Curves (`Luma · RGB · R · G · B`)**: Unconstrained monotone cubic spline curves starting clean with 2 endpoints, up to 16 control points, movable black/white endpoints, live `In/Out` readout, and drag-out / right-click / double-click point removal.
 - **Pro Color & Retouching**:
   - 37 Camera Interpretation Profiles + MakerNotes auto-detection (Nikon, Sony, Fujifilm, Canon)
@@ -100,11 +102,11 @@ Every edit, layer mask, high-resolution preview, and rendered library thumbnail 
 
 ## Quick Start
 
-### Prebuilt Installers (Direct Downloads · `v2.24.0-beta`)
+### Prebuilt Installers (Direct Downloads · `v2.25.0-beta`)
 Download directly below or browse the **[Releases](https://github.com/EmilianoBarbieri/BagBridge/releases)** page:
-- **macOS Apple Silicon (`arm64`) — Most Stable**: [**`BagBridge_Mac_ARM_v2.24.0_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Mac_ARM_v2.24.0_beta.dmg) *(448.6 MB · self-contained `.app` bundle with Unified LibRaw 0.22.2 + macOS CoreImage toggle, CPython 3.11, 827 Lensfun profiles & AI models)*
-- **macOS Intel (`x86_64`, macOS 12+) — Early Beta**: [**`BagBridge_Mac_INTEL_v2.24.0_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Mac_INTEL_v2.24.0_beta.dmg) *(458.0 MB · self-contained `x86_64` bundle with Unified LibRaw 0.21.4 + macOS CoreImage toggle & CPython 3.11)*
-- **Windows 11 (`x64`) — All-in-One Standalone**: [**`BagBridge_Windows_11_v2.24.0_Standalone.zip`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Windows_11_v2.24.0_Standalone.zip) *(570.6 MB · extract anywhere and double-click `BagBridge.exe` — zero Python installation or pip scripts required!)*
+- **macOS Apple Silicon (`arm64`) — Most Stable**: [**`BagBridge_Mac_ARM_v2.25.0_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.25.0-beta/BagBridge_Mac_ARM_v2.25.0_beta.dmg) *(448.5 MB · self-contained `.app` bundle with Unified LibRaw 0.22.2 + macOS CoreImage toggle, 2048px AI/Pen masks, CPython 3.11, 827 Lensfun profiles & AI models)*
+- **macOS Intel (`x86_64`, macOS 12+) — Early Beta**: [**`BagBridge_Mac_INTEL_v2.25.0_beta.dmg`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.25.0-beta/BagBridge_Mac_INTEL_v2.25.0_beta.dmg) *(457.9 MB · self-contained `x86_64` bundle with Unified LibRaw 0.21.4 + macOS CoreImage toggle, 2048px AI/Pen masks & CPython 3.11)*
+- **Windows 11 (`x64`) — All-in-One Standalone**: [**`BagBridge_Windows_11_v2.25.0_Standalone.zip`**](https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.25.0-beta/BagBridge_Windows_11_v2.25.0_Standalone.zip) *(570.6 MB · extract anywhere and double-click `BagBridge.exe` — zero Python installation or pip scripts required!)*
 
 > **Zero-dependency bundles on macOS & Windows:** Both macOS `.dmg` installers and the Windows 11 Standalone ZIP bundle an isolated **CPython 3.11** runtime (PSF-2.0) — no system Python, Homebrew, Xcode Command Line Tools, or `pip` setup required.
 > **macOS Gatekeeper first-launch note:** Because this open-source beta is ad-hoc signed (not yet Apple-notarized), if macOS reports that `BagBridge.app` cannot be verified or appears damaged after dragging it to `Applications`, run once in Terminal:

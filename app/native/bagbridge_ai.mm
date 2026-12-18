@@ -422,7 +422,7 @@ static BOOL runFaceMask(VNImageRequestHandler *handler, NSString *outPath, NSInt
     if (!faces || faces.count == 0) return NO;
     if (outCount) *outCount = faces.count;
 
-    int sz = 1024;
+    int sz = 2048;
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
     CGContextRef cgCtx = CGBitmapContextCreate(NULL, sz, sz, 8, sz, cs, 0);
     CGColorSpaceRelease(cs);
@@ -569,7 +569,7 @@ int main(int argc, const char *argv[]) {
             NSError *err = nil;
             [handler performRequests:@[req] error:&err];
             VNPixelBufferObservation *obs = req.results.firstObject;
-            if (obs && saveGrayscaleCIPNG([CIImage imageWithCVPixelBuffer:obs.pixelBuffer], outPath, 1024)) {
+            if (obs && saveGrayscaleCIPNG([CIImage imageWithCVPixelBuffer:obs.pixelBuffer], outPath, 2048)) {
                 printJSON(@{@"ok": @YES, @"engine": @"apple-vision-person", @"mode": mode});
                 return 0;
             }
@@ -603,7 +603,7 @@ int main(int argc, const char *argv[]) {
                         if (maskPB) {
                             CIImage *ci = [CIImage imageWithCVPixelBuffer:maskPB];
                             if (isBg) ci = invertCI(ci);
-                            BOOL saved = saveGrayscaleCIPNG(ci, outPath, 1024);
+                            BOOL saved = saveGrayscaleCIPNG(ci, outPath, 2048);
                             CVPixelBufferRelease(maskPB);
                             if (saved) {
                                 printJSON(@{@"ok": @YES, @"engine": @"apple-vision-neural", @"mode": mode, @"instances": @(target.count)});

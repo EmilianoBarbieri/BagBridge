@@ -2907,3 +2907,95 @@ select:focus,
   box-shadow: 0 0 0 2.5px var(--accent-soft);
   outline: none;
 }
+
+/* ==================== v2.25.0 — BEZIER PEN TOOL & VECTOR PATHS ==================== */
+.dev-pen-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.dev-pen-main-btn {
+  flex: 1;
+  font-weight: 600;
+}
+.dev-pen-main-btn.active,
+#dev-pen-quick-btn.active {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.dev-canvas-stage.pen-tool-active {
+  cursor: crosshair !important;
+}
+.dev-paths-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.dev-path-empty {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-style: italic;
+  padding: 4px 2px;
+}
+.dev-path-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border-sub);
+  background: var(--bg-panel);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.dev-path-row:hover {
+  background: var(--bg-card-hover);
+}
+.dev-path-row.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.dev-path-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+.dev-path-meta {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.dev-path-act {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 1;
+}
+.dev-path-act:hover {
+  background: rgba(255, 255, 255, 0.10);
+  color: var(--text);
+}
+.dev-path-act.del:hover {
+  background: rgba(239, 68, 68, 0.18);
+  color: var(--danger);
+}
+.dev-pen-apply-row {
+  display: flex;
+  gap: 5px;
+  margin-top: 2px;
+}

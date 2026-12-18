@@ -501,6 +501,7 @@
                 <button class="dev-mini-btn" data-mtool="eraser" title="Mask Eraser (E)">⌫ Eraser</button>
                 <button class="dev-mini-btn" data-mtool="linear" title="Linear Gradient (drag on image)">◧ Linear</button>
                 <button class="dev-mini-btn" data-mtool="radial" title="Radial Gradient (drag on image)">◎ Radial</button>
+                <button class="dev-mini-btn" id="dev-pen-quick-btn" title="Bézier Pen Tool for vector paths &amp; cutouts (P)">✒ Pen</button>
               </div>
               <div class="dev-cpick-row" style="justify-content:space-between;padding:1px 0;">
                 <label class="tiny-check" title="When enabled, Brush &amp; Eraser follow RGB edges under cursor for clean, edge-aware painting">
@@ -549,6 +550,52 @@
               </div>
             </div>
             <div class="dev-layer-hint" id="dev-layer-status-hint">Drag layers to reorder · Press <strong>M</strong> to toggle mask overlay · Sidecar in <code>BagBridge/</code></div>
+          </div>
+        </div>
+
+        <!-- STRUMENTO PENNA BEZIER & TRACCIATI VETTORIALI (2048px MASCHERE & SCONTORNI) -->
+        <div class="dev-card" data-dsec="layers" data-card-id="card-pen">
+          <div class="dev-card-head">
+            <span>Pen Tool &amp; Paths</span>
+            <div class="dev-head-actions">
+              <span class="dev-hist-readout" id="dev-pen-count">0 paths</span>
+              <button class="dev-mini-btn" data-dreset="paths" title="Clear all vector paths on this photo">↺</button>
+            </div>
+          </div>
+          <div class="dev-card-body">
+            <div class="dev-pen-toolbar">
+              <button class="dev-mini-btn dev-pen-main-btn" id="dev-pen-toggle" title="Toggle interactive Bézier Pen Tool on canvas (P)">✒ Pen Tool (P)</button>
+              <button class="dev-mini-btn" id="dev-pen-new" title="Start a new vector path">+ New</button>
+              <button class="dev-mini-btn" id="dev-pen-close" title="Close or reopen active path">◯ Close</button>
+              <button class="dev-mini-btn" id="dev-pen-undo-pt" title="Delete last anchor point">↶ Pt</button>
+            </div>
+            <div class="dev-paths-list" id="dev-paths-list"></div>
+            <div class="dev-subdivider"></div>
+            <div class="dev-slider-row">
+              <label>Feather px</label>
+              <input type="range" class="dev-range" id="dev-pen-feather" min="0" max="60" step="0.5" value="1.5">
+              <span class="dev-val" id="dev-pen-feather-v">1.5</span>
+            </div>
+            <div class="dev-select-row">
+              <label>Mask Mode</label>
+              <select id="dev-pen-mask-op" class="sel-sm" style="max-width:175px;">
+                <option value="replace">Replace Mask</option>
+                <option value="add">Add to Mask (+)</option>
+                <option value="subtract">Subtract from Mask (−)</option>
+                <option value="intersect">Intersect Mask (∩)</option>
+              </select>
+            </div>
+            <div class="dev-cpick-row" style="justify-content:space-between;">
+              <label class="tiny-check" title="Invert path selection (mask outside the path)">
+                <input type="checkbox" id="dev-pen-invert"> Invert Selection
+              </label>
+              <span class="dev-hist-readout">2048px Mask</span>
+            </div>
+            <div class="dev-pen-apply-row">
+              <button class="btn-xs btn-accent" id="dev-pen-to-mask" style="flex:1;" title="Convert active vector path to crisp 2048px layer mask (Enter)">✦ To Mask</button>
+              <button class="btn-xs" id="dev-pen-to-mask-refine" style="flex:1;" title="Convert path to mask and snap edges to RGB photo contours (2048px Guided Matting)">✦ + RGB Refine</button>
+            </div>
+            <div class="dev-mini-hint">Click: corner · Drag: Bézier curve · <strong>Alt+Drag</strong> handle: break · Click curve: add pt · Right-click pt: delete · <strong>Enter</strong>: Mask</div>
           </div>
         </div>
 
