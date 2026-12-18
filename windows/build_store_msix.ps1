@@ -8,8 +8,8 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-$Version     = "2.23.0"
-$MsixVersion = "2.23.0.0"
+$Version     = "2.24.0"
+$MsixVersion = "2.24.0.0"
 $StoreName   = "EmilianoBarbieri.BagBridge"
 $StorePub    = "CN=C6A6A43F-A3DB-4FEA-A8B4-955FEC459EAE"
 $StorePubDis = "Emiliano Barbieri"

@@ -201,7 +201,7 @@
         <img class="hero-icon" src="icon_512.png" alt="BagBridge Logo" />
         <div class="pill">
           <span class="pill-dot"></span>
-          <span>By a photographer, for photographers · v2.23.0 · MIT License</span>
+          <span>By a photographer, for photographers · v2.24.0 · MIT License</span>
         </div>
         <h1>RAW Development Without Catalogs or Subscriptions.</h1>
         <p class="hero-sub">
@@ -209,7 +209,7 @@
           offline AI masking, USB PTP Live View tethering, guided perspective, and portable folder-based sessions.
         </p>
         <div class="hero-actions">
-          <a class="btn btn-primary" id="hero-releases-btn" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.23.0-beta/BagBridge_Mac_ARM_v2.23.0_beta.dmg">Download Mac ARM64 (Most Stable)</a>
+          <a class="btn btn-primary" id="hero-releases-btn" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Mac_ARM_v2.24.0_beta.dmg">Download Mac ARM64 (Most Stable)</a>
           <a class="btn" href="#download">All Platforms (Intel · Win 11)</a>
           <a class="btn" id="hero-source-btn" href="https://github.com/EmilianoBarbieri/BagBridge">View Source on GitHub</a>
         </div>
@@ -226,8 +226,8 @@
         <div class="grid">
           <div class="card">
             <div class="card-ico">⚡</div>
-            <h3>True Full-Resolution RAW &amp; Denoise</h3>
-            <p>Native Apple CoreImage (<code>BagBridgeRaw</code>) on macOS and LibRaw (Markesteijn 3-pass X-Trans + DCB Bayer) on Windows, paired with real-time GPU Luminance &amp; Chroma Noise Reduction and 827+ Lensfun optical profiles.</p>
+            <h3>Unified LibRaw RAW Engine &amp; Denoise</h3>
+            <p>Identical <strong>LibRaw</strong> demosaicing across macOS ARM, Intel &amp; Windows 11 (Markesteijn 3-pass Fuji X-Trans + DCB Bayer) with an optional macOS CoreImage GPU toggle, real-time GPU Denoise, and 827+ Lensfun profiles.</p>
           </div>
           <div class="card">
             <div class="card-ico">🧠</div>
@@ -287,7 +287,7 @@
 
       <section id="download">
         <div class="sec-head">
-          <div class="sec-eyebrow">Downloads · v2.23.0</div>
+          <div class="sec-eyebrow">Downloads · v2.24.0</div>
           <h2 class="sec-title">Choose Your Platform</h2>
           <p class="sec-desc">All packages now bundle an isolated CPython 3.11 runtime — zero system Python setup required on macOS or Windows 11.</p>
         </div>
@@ -297,18 +297,18 @@
             <div>
               <span class="dl-tag" style="background:rgba(16,185,129,0.16);color:#6EE7B7;">Most Stable · macOS Apple Silicon</span>
               <h3>Mac ARM64 (Recommended)</h3>
-              <p>Primary development and daily tested platform. Self-contained <code>.dmg</code> bundle (~422 MB) with native <code>BagBridgeRaw</code>, <code>BagBridgeTether</code>, <code>BagBridgeAI</code>, bundled Python 3.11 runtime (zero dependencies), and bundled ONNX models.</p>
+              <p>Primary development and daily tested platform. Self-contained <code>.dmg</code> bundle (449 MB) with <strong>Unified LibRaw 0.22.2</strong> + macOS CoreImage toggle, <code>BagBridgeTether</code>, <code>BagBridgeAI</code>, bundled Python 3.11, 827 Lensfun profiles, and bundled ONNX models.</p>
             </div>
-            <a class="btn btn-primary" id="dl-arm-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.23.0-beta/BagBridge_Mac_ARM_v2.23.0_beta.dmg">Download ARM64 DMG</a>
+            <a class="btn btn-primary" id="dl-arm-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Mac_ARM_v2.24.0_beta.dmg">Download ARM64 DMG</a>
           </div>
 
           <div class="dl-card">
             <div>
               <span class="dl-tag" style="background:rgba(245,158,11,0.16);color:#FCD34D;">Early Beta · macOS Intel x86_64</span>
               <h3>Mac Intel</h3>
-              <p>Earlier in development and less extensively tested than Apple Silicon. Self-contained <code>x86_64</code> <code>.dmg</code> (~420 MB) with bundled Python 3.11 for macOS 12+ and WebGL 1.0 workstations.</p>
+              <p>Earlier in development and less extensively tested than Apple Silicon. Self-contained <code>x86_64</code> <code>.dmg</code> (458 MB) with <strong>Unified LibRaw 0.21.4</strong> + macOS CoreImage toggle and bundled Python 3.11 for macOS 12+ and WebGL 1.0 workstations.</p>
             </div>
-            <a class="btn" id="dl-intel-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.23.0-beta/BagBridge_Mac_INTEL_v2.23.0_beta.dmg">Download Intel Early Beta DMG</a>
+            <a class="btn" id="dl-intel-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Mac_INTEL_v2.24.0_beta.dmg">Download Intel Early Beta DMG</a>
           </div>
 
           <div class="dl-card" style="border-color:rgba(56,189,248,0.38);">
@@ -317,7 +317,7 @@
               <h3>Windows 11 (x64)</h3>
               <p>Zero-setup standalone ZIP (571 MB) with native <code>BagBridge.exe</code>, isolated CPython 3.11, DirectML GPU AI (NVIDIA/AMD/Intel), LibRaw, 827 Lensfun profiles, HEIC/AVIF, PDFium, and all 4 offline ONNX models. Unzip anywhere &amp; double-click <code>BagBridge.exe</code>.</p>
             </div>
-            <a class="btn" id="dl-win-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.23.0-beta/BagBridge_Windows_11_v2.23.0_Standalone.zip">Download Windows 11 Standalone ZIP</a>
+            <a class="btn" id="dl-win-link" href="https://github.com/EmilianoBarbieri/BagBridge/releases/download/v2.24.0-beta/BagBridge_Windows_11_v2.24.0_Standalone.zip">Download Windows 11 Standalone ZIP</a>
           </div>
         </div>
       </section>
@@ -339,7 +339,7 @@
   </main>
 
   <footer>
-    <p>BagBridge v2.23.0 · By a photographer, for photographers · MIT License · Created by Emiliano Barbieri · <a id="footer-repo" href="https://github.com/EmilianoBarbieri/BagBridge">GitHub Repository</a> · <a href="privacy.html">Privacy Policy</a></p>
+    <p>BagBridge v2.24.0 · By a photographer, for photographers · MIT License · Created by Emiliano Barbieri · <a id="footer-repo" href="https://github.com/EmilianoBarbieri/BagBridge">GitHub Repository</a> · <a href="privacy.html">Privacy Policy</a></p>
   </footer>
 
   <script>

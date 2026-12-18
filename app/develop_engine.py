@@ -882,23 +882,84 @@ def _jpeg_dimensions(path: Path) -> tuple[int, int]:
     return (0, 0)
 
 
-def _stamp_jpeg_proxy_tag(jpeg_bytes: bytes, target_size: int) -> bytes:
-    """Inserisce un commento standard JPEG COM (`BBPX:<target_size>`) subito dopo SOI (0xFFD8)."""
+# ==============================================================================
+# MOTORE RAW UNIFICATO (LibRaw / rawpy su Mac ARM, Mac Intel & Windows 11 + Toggle Apple CoreImage su macOS)
+# ==============================================================================
+DEFAULT_RAW_ENGINE = "libraw"
+_RAW_ENGINE_LOCK = threading.Lock()
+_ACTIVE_RAW_ENGINE = DEFAULT_RAW_ENGINE
+_LIBRAW_PROBE_CACHE: tuple[bool, str] | None = None
+
+
+def _probe_libraw() -> tuple[bool, str]:
+    global _LIBRAW_PROBE_CACHE
+    if _LIBRAW_PROBE_CACHE is not None:
+        return _LIBRAW_PROBE_CACHE
+    try:
+        import rawpy  # type: ignore
+        ver = getattr(rawpy, "libraw_version", None)
+        ver_str = ".".join(str(x) for x in ver) if isinstance(ver, (tuple, list)) else str(ver or "")
+        _LIBRAW_PROBE_CACHE = (True, ver_str)
+    except Exception:
+        _LIBRAW_PROBE_CACHE = (False, "")
+    return _LIBRAW_PROBE_CACHE
+
+
+def normalize_raw_engine(val: Any) -> str:
+    s = str(val or "").strip().lower()
+    if s == "apple" and platform.system() == "Darwin":
+        return "apple"
+    return "libraw"
+
+
+def get_raw_engine() -> str:
+    with _RAW_ENGINE_LOCK:
+        eng = _ACTIVE_RAW_ENGINE
+    if eng == "libraw":
+        ok_lr, _ = _probe_libraw()
+        if not ok_lr and platform.system() == "Darwin":
+            return "apple"
+    return eng
+
+
+def set_raw_engine(val: Any) -> str:
+    global _ACTIVE_RAW_ENGINE
+    norm = normalize_raw_engine(val)
+    with _RAW_ENGINE_LOCK:
+        _ACTIVE_RAW_ENGINE = norm
+    return get_raw_engine()
+
+
+def get_raw_engine_info() -> dict[str, Any]:
+    ok_lr, lr_ver = _probe_libraw()
+    ok_apple = (platform.system() == "Darwin") and (_find_raw_binary() is not None)
+    return {
+        "active": get_raw_engine(),
+        "librawAvailable": ok_lr,
+        "librawVersion": lr_ver,
+        "appleAvailable": ok_apple,
+        "canSwitch": bool(platform.system() == "Darwin" and ok_lr and ok_apple),
+    }
+
+
+def _stamp_jpeg_proxy_tag(jpeg_bytes: bytes, target_size: int, engine: str = "") -> bytes:
+    """Inserisce un commento standard JPEG COM (`BBPX:<target_size>:<engine>`) subito dopo SOI (0xFFD8)."""
     if len(jpeg_bytes) < 4 or jpeg_bytes[:2] != b"\xff\xd8":
         return jpeg_bytes
-    payload = f"BBPX:{int(target_size)}".encode("ascii")
+    eng = normalize_raw_engine(engine or get_raw_engine())
+    payload = f"BBPX:{int(target_size)}:{eng}".encode("ascii")
     seg_len = len(payload) + 2
     com_seg = b"\xff\xfe" + struct.pack(">H", seg_len) + payload
     return b"\xff\xd8" + com_seg + jpeg_bytes[2:]
 
 
-def _jpeg_proxy_info(jpeg_path: Path) -> tuple[int, int, int]:
-    """Legge (width, height, tagged_target_size) da un JPEG proxy in microsecondi."""
-    w, h, tagged = 0, 0, 0
+def _jpeg_proxy_info(jpeg_path: Path) -> tuple[int, int, int, str]:
+    """Legge (width, height, tagged_target_size, engine) da un JPEG proxy in microsecondi."""
+    w, h, tagged, eng = 0, 0, 0, ""
     try:
         with jpeg_path.open("rb") as f:
             if f.read(2) != b"\xff\xd8":
-                return (0, 0, 0)
+                return (0, 0, 0, "")
             while True:
                 b = f.read(1)
                 if not b:
@@ -906,7 +967,7 @@ def _jpeg_proxy_info(jpeg_path: Path) -> tuple[int, int, int]:
                 while b != b"\xff":
                     b = f.read(1)
                     if not b:
-                        return (w, h, tagged)
+                        return (w, h, tagged, eng)
                 marker = f.read(1)
                 while marker == b"\xff":
                     marker = f.read(1)
@@ -923,7 +984,10 @@ def _jpeg_proxy_info(jpeg_path: Path) -> tuple[int, int, int]:
                     com = f.read(seg_len - 2)
                     if com.startswith(b"BBPX:"):
                         try:
-                            tagged = int(com[5:].decode("ascii", errors="ignore").strip())
+                            parts = com[5:].decode("ascii", errors="ignore").strip().split(":")
+                            tagged = int(parts[0])
+                            if len(parts) >= 2:
+                                eng = parts[1].strip().lower()
                         except ValueError:
                             pass
                     continue
@@ -935,7 +999,86 @@ def _jpeg_proxy_info(jpeg_path: Path) -> tuple[int, int, int]:
                 f.seek(max(0, seg_len - 2), os.SEEK_CUR)
     except Exception:
         pass
-    return (w, h, tagged)
+    return (w, h, tagged, eng)
+
+
+def _decode_raw_libraw(path: Path, eff_max: int, quality: int) -> bytes | None:
+    """
+    Motore RAW unificato LibRaw (`rawpy`) — identico al bit tra macOS ARM64, macOS Intel e Windows 11!
+    - Fuji X-Trans 6x6 (.raf): Markesteijn 3-pass + 1 passo mediano (zero artefatti / vermicelli).
+    - Sensori Bayer (Sony ARW, Nikon NEF, Canon CR2/CR3, DNG, ORF, RW2, PEF...): DCB + Highlight Blend.
+    """
+    try:
+        import rawpy  # type: ignore
+        from PIL import Image, ImageCms
+
+        ext = path.suffix.lower()
+        with rawpy.imread(str(path)) as raw:
+            is_xtrans = (
+                ext == ".raf"
+                or (getattr(raw, "raw_pattern", None) is not None and tuple(raw.raw_pattern.shape) == (6, 6))
+            )
+            post_kw: dict[str, Any] = {
+                "use_camera_wb": True,
+                "half_size": False,
+                "no_auto_bright": False,
+                "output_bps": 8,
+                "highlight_mode": rawpy.HighlightMode.Blend,
+                "output_color": rawpy.ColorSpace.sRGB,
+            }
+            if is_xtrans:
+                post_kw["demosaic_algorithm"] = rawpy.DemosaicAlgorithm.AHD
+                post_kw["median_filter_passes"] = 1
+            else:
+                post_kw["demosaic_algorithm"] = getattr(rawpy.DemosaicAlgorithm, "DCB", rawpy.DemosaicAlgorithm.AHD)
+                post_kw["dcb_enhance"] = True
+            try:
+                rgb = raw.postprocess(**post_kw)
+            except Exception:
+                rgb = raw.postprocess(
+                    use_camera_wb=True,
+                    half_size=False,
+                    no_auto_bright=False,
+                    output_bps=8,
+                )
+        im = Image.fromarray(rgb)
+        if eff_max > 0 and max(im.size) > eff_max:
+            im.thumbnail((eff_max, eff_max), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        save_kw: dict[str, Any] = {"format": "JPEG", "quality": quality, "subsampling": 0}
+        try:
+            srgb_prof = ImageCms.createProfile("sRGB")
+            save_kw["icc_profile"] = ImageCms.ImageCmsProfile(srgb_prof).tobytes()
+        except Exception:
+            pass
+        im.save(buf, **save_kw)
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
+def _decode_raw_apple(path: Path, eff_max: int, quality: int) -> bytes | None:
+    """Motore RAW nativo macOS CoreImage GPU (`BagBridgeRaw`), utile come alternativa o fallback ProRAW."""
+    if platform.system() != "Darwin":
+        return None
+    raw_bin = _find_raw_binary()
+    if not raw_bin:
+        return None
+    tmp_jpg = Path(tempfile.gettempdir()) / f"bb_raw_{os.getpid()}_{threading.get_ident()}_{uuid.uuid4().hex[:6]}.jpg"
+    try:
+        res = subprocess.run(
+            [str(raw_bin), str(path), str(tmp_jpg), str(eff_max), str(quality)],
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        if res.returncode == 0 and tmp_jpg.is_file() and tmp_jpg.stat().st_size > 1024:
+            return tmp_jpg.read_bytes()
+    except Exception:
+        pass
+    finally:
+        tmp_jpg.unlink(missing_ok=True)
+    return None
 
 
 def _decode_to_highres_jpeg(path: Path, max_size: int, quality: int = 98) -> bytes | None:
@@ -948,70 +1091,24 @@ def _decode_to_highres_jpeg(path: Path, max_size: int, quality: int = 98) -> byt
     is_raw = (kind == "raw" or ext in RAW_EXTS)
     eff_max = 0 if (max_size <= 0 or max_size >= 16000) else int(max_size)
 
-    # 1. Camera RAW: vero demosaic full-sensor (CoreImage BagBridgeRaw su macOS, rawpy full AHD su Windows)
+    # 1. Camera RAW: motore unificato LibRaw (default Mac + Win) o Apple CoreImage (toggle macOS), con fallback automatico!
     if is_raw:
-        if platform.system() == "Darwin":
-            raw_bin = _find_raw_binary()
-            if raw_bin:
-                tmp_jpg = Path(tempfile.gettempdir()) / f"bb_raw_{os.getpid()}_{threading.get_ident()}_{uuid.uuid4().hex[:6]}.jpg"
-                try:
-                    res = subprocess.run(
-                        [str(raw_bin), str(path), str(tmp_jpg), str(eff_max), str(quality)],
-                        capture_output=True,
-                        timeout=60,
-                        check=False,
-                    )
-                    if res.returncode == 0 and tmp_jpg.is_file() and tmp_jpg.stat().st_size > 1024:
-                        return tmp_jpg.read_bytes()
-                except Exception:
-                    pass
-                finally:
-                    tmp_jpg.unlink(missing_ok=True)
-
-        # LibRaw (rawpy) full-resolution demosaic (Windows 11 / Linux / fallback macOS)
-        # Detects 6x6 Fujifilm X-Trans CFA and uses Markesteijn 3-pass (AHD in LibRaw for X-Trans)
-        # + 1 median pass to eliminate color moire / "worms", and DCB/AHD + HighlightMode.Blend for Bayer.
-        try:
-            import rawpy  # type: ignore
-            from PIL import Image
-
-            with rawpy.imread(str(path)) as raw:
-                is_xtrans = (
-                    ext == ".raf"
-                    or (getattr(raw, "raw_pattern", None) is not None and tuple(raw.raw_pattern.shape) == (6, 6))
-                )
-                post_kw: dict[str, Any] = {
-                    "use_camera_wb": True,
-                    "half_size": False,
-                    "no_auto_bright": False,
-                    "output_bps": 8,
-                    "highlight_mode": rawpy.HighlightMode.Blend,
-                    "output_color": rawpy.ColorSpace.sRGB,
-                }
-                if is_xtrans:
-                    # In LibRaw, AHD on a 6x6 X-Trans CFA invokes Markesteijn 3-pass (same gold-standard used in Darktable)
-                    post_kw["demosaic_algorithm"] = rawpy.DemosaicAlgorithm.AHD
-                    post_kw["median_filter_passes"] = 1
-                else:
-                    post_kw["demosaic_algorithm"] = getattr(rawpy.DemosaicAlgorithm, "DCB", rawpy.DemosaicAlgorithm.AHD)
-                    post_kw["dcb_enhance"] = True
-                try:
-                    rgb = raw.postprocess(**post_kw)
-                except Exception:
-                    rgb = raw.postprocess(
-                        use_camera_wb=True,
-                        half_size=False,
-                        no_auto_bright=False,
-                        output_bps=8,
-                    )
-            im = Image.fromarray(rgb)
-            if eff_max > 0 and max(im.size) > eff_max:
-                im.thumbnail((eff_max, eff_max), Image.Resampling.LANCZOS)
-            buf = io.BytesIO()
-            im.save(buf, format="JPEG", quality=quality, subsampling=0)
-            return buf.getvalue()
-        except Exception:
-            pass
+        engine = get_raw_engine()
+        if engine == "apple" and platform.system() == "Darwin":
+            out = _decode_raw_apple(path, eff_max, quality)
+            if out:
+                return out
+            out = _decode_raw_libraw(path, eff_max, quality)
+            if out:
+                return out
+        else:
+            out = _decode_raw_libraw(path, eff_max, quality)
+            if out:
+                return out
+            if platform.system() == "Darwin":
+                out = _decode_raw_apple(path, eff_max, quality)
+                if out:
+                    return out
 
         # Fallback macOS sips
         if platform.system() == "Darwin":
@@ -1073,9 +1170,12 @@ def _decode_to_highres_jpeg(path: Path, max_size: int, quality: int = 98) -> byt
     return None
 
 
-def _proxy_satisfies_target(px_path: Path, target_size: int) -> tuple[bool, int, int]:
-    pw, ph, tagged = _jpeg_proxy_info(px_path)
+def _proxy_satisfies_target(px_path: Path, target_size: int, is_raw: bool = True) -> tuple[bool, int, int]:
+    pw, ph, tagged, px_eng = _jpeg_proxy_info(px_path)
     if pw < 64 or ph < 64:
+        return (False, pw, ph)
+    # Se è un RAW e il proxy porta un tag motore diverso da quello attivo (es. switch LibRaw <-> Apple), rigenera!
+    if is_raw and px_eng and px_eng != get_raw_engine():
         return (False, pw, ph)
     if tagged >= target_size:
         return (True, pw, ph)
@@ -1094,6 +1194,8 @@ def generate_develop_proxy(image_path: Path, target_size: int = DEFAULT_PREVIEW_
         return {"ok": False, "error": "File non trovato"}
     target_size = normalize_preview_size(target_size)
     px_path = develop_proxy_path(image_path)
+    ext = image_path.suffix.lower()
+    is_raw = (classify_path(image_path) == "raw" or ext in RAW_EXTS)
     try:
         src_mtime = image_path.stat().st_mtime
     except OSError:
@@ -1103,7 +1205,7 @@ def generate_develop_proxy(image_path: Path, target_size: int = DEFAULT_PREVIEW_
         try:
             px_st = px_path.stat()
             if px_st.st_size > 2048 and px_st.st_mtime >= src_mtime:
-                ok_res, pw, ph = _proxy_satisfies_target(px_path, target_size)
+                ok_res, pw, ph = _proxy_satisfies_target(px_path, target_size, is_raw=is_raw)
                 if ok_res:
                     return {
                         "ok": True, "path": str(image_path), "proxyPath": str(px_path),
@@ -1117,7 +1219,7 @@ def generate_develop_proxy(image_path: Path, target_size: int = DEFAULT_PREVIEW_
     if not data:
         return {"ok": False, "error": f"Decodifica non riuscita: {image_path.name}"}
 
-    data = _stamp_jpeg_proxy_tag(data, target_size)
+    data = _stamp_jpeg_proxy_tag(data, target_size, engine=get_raw_engine())
     try:
         px_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = px_path.with_suffix(".tmp")
@@ -1209,7 +1311,7 @@ class PreviewQueueManager:
                     if px.is_file():
                         try:
                             if px.stat().st_size > 2048 and px.stat().st_mtime >= p.stat().st_mtime:
-                                ok_res, _, _ = _proxy_satisfies_target(px, target_size)
+                                ok_res, _, _ = _proxy_satisfies_target(px, target_size, is_raw=(kind == "raw" or ext in RAW_EXTS))
                                 if ok_res:
                                     continue
                         except OSError:
@@ -1267,7 +1369,7 @@ def _dev_cache_file(path: Path, max_size: int, cache_dir: Path) -> Path | None:
         st = path.stat()
     except OSError:
         return None
-    key = f"devsrc|{path}|{st.st_size}|{st.st_mtime_ns}|{max_size}".encode("utf-8", errors="ignore")
+    key = f"devsrc|{path}|{st.st_size}|{st.st_mtime_ns}|{max_size}|{get_raw_engine()}".encode("utf-8", errors="ignore")
     h = hashlib.sha1(key).hexdigest()
     sub = cache_dir / "develop" / h[:2]
     sub.mkdir(parents=True, exist_ok=True)
@@ -1377,7 +1479,7 @@ def get_develop_source_jpeg(
             src_mtime = path.stat().st_mtime
             px_st = px_path.stat()
             if px_st.st_size > 2048 and px_st.st_mtime >= src_mtime:
-                ok_res, _, _ = _proxy_satisfies_target(px_path, req_sz)
+                ok_res, _, _ = _proxy_satisfies_target(px_path, req_sz, is_raw=is_raw)
                 if ok_res:
                     return px_path.read_bytes()
         except OSError:

@@ -709,6 +709,15 @@
               <input type="range" class="dev-range" id="dev-cam-strength" min="0" max="100" step="1" value="100">
               <span class="dev-val" id="dev-cam-strength-v">100</span>
             </div>
+            <div class="dev-subdivider"></div>
+            <div class="dev-select-row" id="dev-raw-engine-row" title="Unified LibRaw guarantees identical RAW colors &amp; X-Trans Markesteijn 3-pass across macOS and Windows">
+              <label>RAW Engine</label>
+              <select id="dev-raw-engine-sel" class="sel-sm" style="display:none;max-width:175px;">
+                <option value="libraw">LibRaw (Unified · X-Trans)</option>
+                <option value="apple">macOS CoreImage (Metal GPU)</option>
+              </select>
+              <span class="dev-sidecar-badge" id="dev-raw-engine-badge" style="margin-left:auto;">LibRaw Unified</span>
+            </div>
           </div>
         </div>
 

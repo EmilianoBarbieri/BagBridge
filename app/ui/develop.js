@@ -452,6 +452,7 @@
     lensProfiles: [],
     lensMatch: null,
     cameraProfileMatch: null,
+    rawEngineInfo: { active: "libraw", librawAvailable: true, librawVersion: "", appleAvailable: false, canSwitch: false },
     // Timers & History
     saveTimer: null,
     histTimer: null,
@@ -5133,18 +5134,25 @@
       }
     }
     if (lHint) {
+      const usingLibRaw = (dev.rawEngineInfo?.active || "libraw") === "libraw";
       if (root.lens?.enabled) {
         lHint.textContent = isItLens
           ? "Profilo ottico Lensfun attivo (poly3 calibrato, zero bordi neri)."
           : "Lensfun optical profile active (calibrated poly3, zero black borders).";
       } else if (dev.lensMatch) {
-        lHint.textContent = isItLens
-          ? `Rilevato da EXIF (${dev.lensMatch.name}) · Spunta «Abilita» se il RAW non è già corretto dal produttore.`
-          : `Auto-matched from EXIF (${dev.lensMatch.name}) · Check Enable if RAW was not vendor-corrected.`;
+        if (usingLibRaw) {
+          lHint.textContent = isItLens
+            ? `Rilevato da EXIF (${dev.lensMatch.name}) · Con LibRaw il profilo Lensfun lavora 1:1 senza doppie correzioni.`
+            : `Auto-matched from EXIF (${dev.lensMatch.name}) · With LibRaw, Lensfun applies 1:1 with zero double-correction.`;
+        } else {
+          lHint.textContent = isItLens
+            ? `Rilevato da EXIF (${dev.lensMatch.name}) · Spunta «Abilita» solo se il RAW non è già corretto da CoreImage.`
+            : `Auto-matched from EXIF (${dev.lensMatch.name}) · Check Enable only if RAW was not vendor-corrected by CoreImage.`;
+        }
       } else {
-        lHint.textContent = isItLens
-          ? "Catalogo ottico Lensfun (827+ lenti) · Spunta «Abilita» solo se il RAW non è già corretto."
-          : "Lensfun optical catalog (827+ lenses) · Enable only if RAW was not already vendor-corrected.";
+        lHint.textContent = usingLibRaw
+          ? (isItLens ? "Catalogo ottico Lensfun (827+ lenti) · LibRaw Unificato (1:1 Mac = Windows)." : "Lensfun optical catalog (827+ lenses) · Unified LibRaw (1:1 Mac = Windows).")
+          : (isItLens ? "Catalogo ottico Lensfun (827+ lenti) · Abilita solo se il RAW non è già corretto." : "Lensfun optical catalog (827+ lenses) · Enable only if RAW was not already vendor-corrected.");
       }
     }
     $$("[data-dlens]").forEach((inp) => {
@@ -11521,9 +11529,52 @@
       await resetToFactoryWorkspace();
     });
 
-    // Applicazione automatica dello Startup Workspace all'avvio appena /api/info è pronto
+    // Applicazione automatica dello Startup Workspace + sincronizzazione selettore Motore RAW (macOS)
+    const syncRawEngineUi = (rawInfo) => {
+      if (rawInfo && typeof rawInfo === "object") dev.rawEngineInfo = rawInfo;
+      const ri = dev.rawEngineInfo || {};
+      const sel = $("#dev-raw-engine-sel");
+      const badge = $("#dev-raw-engine-badge");
+      if (sel && badge) {
+        if (ri.canSwitch) {
+          sel.style.display = "";
+          badge.style.display = "none";
+          sel.value = ri.active === "apple" ? "apple" : "libraw";
+        } else {
+          sel.style.display = "none";
+          badge.style.display = "";
+          const ver = ri.librawVersion ? ` ${ri.librawVersion}` : "";
+          badge.textContent = ri.active === "apple" ? "macOS CoreImage" : `LibRaw${ver} · Unified`;
+        }
+      }
+      if (dev.currentPath) syncControlsFromSettings();
+    };
+
+    $("#dev-raw-engine-sel")?.addEventListener("change", async (e) => {
+      const nextEng = e.target.value === "apple" ? "apple" : "libraw";
+      try {
+        const res = await fetch("/api/prefs/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rawEngine: nextEng }),
+        }).then((r) => r.json());
+        if (res.ok && res.rawEngine) syncRawEngineUi(res.rawEngine);
+        const isIt = window.BagBridgeI18n?.getLang?.() === "it";
+        const engName = nextEng === "apple" ? "macOS CoreImage (Metal GPU)" : "LibRaw Unificato (Mac = Windows · X-Trans)";
+        window.BagBridgeAPI?.showToast?.(
+          isIt ? `Motore RAW: ${engName}` : `RAW Engine: ${engName}`,
+          2600
+        );
+        if (dev.currentPath) {
+          dev.reloadNonce = Date.now();
+          await loadDevelopImage(dev.currentPath, true);
+        }
+      } catch (_) {}
+    });
+
     const onInfoReady = (info) => {
       if (!info) return;
+      if (info.rawEngine) syncRawEngineUi(info.rawEngine);
       savedWorkspaces = Array.isArray(info.workspaces) ? info.workspaces : [];
       startupWorkspace = info.startupWorkspace && typeof info.startupWorkspace === "object" ? info.startupWorkspace : null;
       try {

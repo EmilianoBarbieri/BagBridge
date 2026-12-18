@@ -11,9 +11,9 @@ Questo documento certifica la licenza open-source di **tutti i componenti** incl
 | **BiRefNet FP32 1024px** (`birefnet.onnx`) | Maschere AI Soggetto / Sfondo alta precisione | **MIT License** | Miglior modello open-source MIT (evitato RMBG-2.0 perché CC-BY-NC non commerciale!) |
 | **Meta SAM ViT-B** (`sam_encoder.onnx`, `sam_decoder.onnx`) | `⬚ Trova Oggetto AI` (box & click prompt) | **Apache-2.0 License** | Commerciale & Open Source friendly |
 | **SkySeg U²-Net** (`skyseg.onnx`) | Maschera AI Cielo neurale | **Apache-2.0 License** | Commerciale & Open Source friendly |
-| **Pillow** *(Windows)* | Decodifica/encoding immagini | **MIT-CMU License** | Dipendenza `pip` (non committata in git) |
-| **NumPy** *(Windows)* | Elaborazione array AI | **BSD-3-Clause** | Dipendenza `pip` |
-| **rawpy / LibRaw** *(Windows)* | Decodifica Camera RAW su Windows | **MIT / LGPL-2.1** | Dipendenza `pip` |
+| **Pillow** *(macOS & Windows)* | Decodifica/encoding immagini & profili ICC | **MIT-CMU License** | Integrato nei bundle standalone (non committato in git) |
+| **NumPy** *(macOS & Windows)* | Elaborazione array RAW / AI | **BSD-3-Clause** | Integrato nei bundle standalone |
+| **rawpy / LibRaw** *(macOS ARM/Intel & Windows)* | Motore unificato di demosaicizzazione Camera RAW (Markesteijn 3-pass X-Trans + DCB Bayer) | **MIT / LGPL-2.1** | Integrato nei bundle standalone su tutte e 3 le piattaforme |
 | **Apple Vision / ColorSync / WebKit** *(macOS)* | API di sistema macOS | Framework di sistema OS | Linkati dinamicamente a runtime (non redistribuiti) |
 
 ## Nota tecnica per la pubblicazione su GitHub

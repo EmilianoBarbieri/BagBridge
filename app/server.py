@@ -36,6 +36,7 @@ from batch_rename import (
 from develop_engine import (
     DEFAULT_EXPORT_RECIPES,
     DEFAULT_PREVIEW_SIZE,
+    DEFAULT_RAW_ENGINE,
     PREVIEW_QUEUE,
     copy_develop_sidecar,
     default_develop_settings,
@@ -47,9 +48,12 @@ from develop_engine import (
     develop_thumb_path,
     get_develop_edited_thumb_jpeg,
     get_develop_source_jpeg,
+    get_raw_engine,
+    get_raw_engine_info,
     list_developed_filenames_in_folder,
     list_developed_map_in_folder,
     normalize_preview_size,
+    normalize_raw_engine,
     read_develop_settings,
     read_layer_mask_png,
     rename_develop_sidecar,
@@ -58,6 +62,7 @@ from develop_engine import (
     resolve_session_masks_dir,
     save_develop_thumb,
     save_developed_export,
+    set_raw_engine,
     save_layer_mask_png,
     write_develop_settings,
 )
@@ -90,7 +95,7 @@ from metadata_engine import (
 from pro_formats import discover_external_editors, open_file_in_external_editor
 from tether_engine import TETHER
 
-APP_VERSION = "2.23.0"
+APP_VERSION = "2.24.0"
 _META_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bb_meta")
 APP_DIR = Path(__file__).resolve().parent
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -145,6 +150,7 @@ class BagBridgeState:
             "exportRecipes": list(DEFAULT_EXPORT_RECIPES),
             "previewSize": DEFAULT_PREVIEW_SIZE,
             "previewDefaultVer": 2,
+            "rawEngine": DEFAULT_RAW_ENGINE,
             "workspaces": [],
             "startupWorkspace": None,
         }
@@ -159,6 +165,7 @@ class BagBridgeState:
                         default["previewDefaultVer"] = 2
             except Exception:
                 pass
+        default["rawEngine"] = set_raw_engine(default.get("rawEngine", DEFAULT_RAW_ENGINE))
         return default
 
     def save_prefs(self) -> None:
@@ -761,6 +768,7 @@ def make_handler(state: BagBridgeState):
                     "gpu": get_gpu_info(),
                     "labels": LABEL_DEFS,
                     "prefs": state.prefs,
+                    "rawEngine": get_raw_engine_info(),
                     "cache": cache_stats(state.cache_dir),
                     "explorerExt": get_explorer_extension_status(),
                     "canUndoRename": len(state.last_rename_batch) > 0,
@@ -1218,9 +1226,11 @@ def make_handler(state: BagBridgeState):
                         for key in ("showHidden", "syncOsLabels", "thumbSize"):
                             if key in body:
                                 state.prefs[key] = body[key]
+                        if "rawEngine" in body:
+                            state.prefs["rawEngine"] = set_raw_engine(body["rawEngine"])
                         state.prefs["embedMetadata"] = False  # Sidecar-only: mai scrivere nei file originali
                         state.save_prefs()
-                    self._send_json({"ok": True, "prefs": state.prefs})
+                    self._send_json({"ok": True, "prefs": state.prefs, "rawEngine": get_raw_engine_info()})
                     return
 
                 if path == "/api/explorer-ext/install":
