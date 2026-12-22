@@ -2,6 +2,7 @@
 .SYNOPSIS
   Fast 1-click builder on ANY Windows 11 PC: creates the official Microsoft Store MSIX package
   (unsigned, exact Partner Center Identity & Publisher UUID) directly into TEST_APP/.
+  Works directly from BagBridge_Windows_11_v<Version>_Standalone.zip (synced from Mac) OR an existing MSIX!
   Automatically downloads official Microsoft.Windows.SDK.BuildTools (makeappx.exe, 21 MB)
   if Windows SDK is not installed on this machine!
 #>
@@ -14,14 +15,17 @@ $StoreName   = "EmilianoBarbieri.BagBridge"
 $StorePub    = "CN=C6A6A43F-A3DB-4FEA-A8B4-955FEC459EAE"
 $StorePubDis = "Emiliano Barbieri"
 
+$SrcZip  = Join-Path $PSScriptRoot "BagBridge_Windows_11_v${Version}_Standalone.zip"
 $SrcMsix = Join-Path $PSScriptRoot "BagBridge_Windows_11_v${Version}_x64.msix"
 $OutDir  = (Join-Path $PSScriptRoot "dist")
 $OutMsix = Join-Path $OutDir "BagBridge_v${MsixVersion}_MicrosoftStore_x64.msix"
 
 Write-Host "=== BagBridge v$MsixVersion — Creazione MSIX Ufficiale Microsoft Store ===" -ForegroundColor Cyan
 
-if (-not (Test-Path $SrcMsix)) {
-    throw "MSIX sorgente non trovato: $SrcMsix"
+$UseZip = Test-Path $SrcZip
+$UseMsix = (-not $UseZip) -and (Test-Path $SrcMsix)
+if (-not $UseZip -and -not $UseMsix) {
+    throw "Nessun pacchetto sorgente v$Version trovato! Cercati:`n  $SrcZip`n  $SrcMsix"
 }
 
 function Find-MakeAppx {
@@ -71,17 +75,63 @@ if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 
 try {
-    Write-Host "[1/3] Estrazione pacchetto sorgente ($SrcMsix)..." -ForegroundColor Yellow
-    & $makeappx unpack /p $SrcMsix /d $WorkDir /o | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "makeappx unpack fallito!" }
+    if ($UseZip) {
+        Write-Host "[1/3] Estrazione pacchetto Standalone ZIP ($SrcZip)..." -ForegroundColor Yellow
+        $ZipTmp = Join-Path $env:TEMP "bagbridge_store_zip_unpack"
+        if (Test-Path $ZipTmp) { Remove-Item $ZipTmp -Recurse -Force }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($SrcZip, $ZipTmp)
+        $topDirs = Get-ChildItem -Path $ZipTmp -Directory
+        $payloadRoot = if ($topDirs.Count -eq 1 -and (Test-Path (Join-Path $topDirs[0].FullName "BagBridge.exe"))) { $topDirs[0].FullName } else { $ZipTmp }
+        Get-ChildItem -Path $payloadRoot -Force | ForEach-Object {
+            Move-Item -Path $_.FullName -Destination $WorkDir -Force
+        }
+        if (Test-Path $ZipTmp) { Remove-Item $ZipTmp -Recurse -Force -ErrorAction SilentlyContinue }
 
-    # Rimuovi firma e metadata locali (Microsoft Store firma il pacchetto col certificato ufficiale Microsoft!)
-    foreach ($oldMeta in @("AppxSignature.p7x", "AppxBlockMap.xml", "[Content_Types].xml", "AppxMetadata")) {
-        $mp = Join-Path $WorkDir $oldMeta
-        if (Test-Path $mp) { Remove-Item $mp -Recurse -Force }
+        # Genera le 4 icone ufficiali Store Assets\ direttamente da app\ui\icon_512.png usando il Python integrato!
+        $pyExe = Join-Path $WorkDir "python\python.exe"
+        $iconSrc = Join-Path $WorkDir "app\ui\icon_512.png"
+        $assetsDir = Join-Path $WorkDir "Assets"
+        New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
+        $genPy = @"
+import sys
+from pathlib import Path
+from PIL import Image
+
+src = Path(sys.argv[1])
+out_dir = Path(sys.argv[2])
+im = Image.open(src).convert("RGBA")
+specs = [
+    ("StoreLogo.png", 50, 50, 44),
+    ("Square44x44Logo.png", 44, 44, 40),
+    ("Square150x150Logo.png", 150, 150, 124),
+    ("Wide310x150Logo.png", 310, 150, 124),
+]
+for name, w, h, ico_sz in specs:
+    canvas = Image.new("RGBA", (w, h), (0, 0, 0, 255))
+    r = im.resize((ico_sz, ico_sz), Image.Resampling.LANCZOS)
+    canvas.alpha_composite(r, ((w - ico_sz) // 2, (h - ico_sz) // 2))
+    canvas.save(out_dir / name, "PNG")
+print("[OK] Store Assets PNG generati.")
+"@
+        $genScript = Join-Path $env:TEMP "bb_gen_store_assets.py"
+        [System.IO.File]::WriteAllText($genScript, $genPy, (New-Object System.Text.UTF8Encoding($false)))
+        & $pyExe -s -I $genScript $iconSrc $assetsDir
+        Remove-Item $genScript -Force -ErrorAction SilentlyContinue
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $assetsDir "StoreLogo.png"))) {
+            throw "Generazione Store Assets PNG fallita!"
+        }
+    } else {
+        Write-Host "[1/3] Estrazione pacchetto MSIX sorgente ($SrcMsix)..." -ForegroundColor Yellow
+        & $makeappx unpack /p $SrcMsix /d $WorkDir /o | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "makeappx unpack fallito!" }
+        foreach ($oldMeta in @("AppxSignature.p7x", "AppxBlockMap.xml", "[Content_Types].xml", "AppxMetadata")) {
+            $mp = Join-Path $WorkDir $oldMeta
+            if (Test-Path $mp) { Remove-Item $mp -Recurse -Force }
+        }
     }
 
-    Write-Host "[2/3] Scrittura AppxManifest.xml ufficiale Microsoft Store ($StoreName | $StorePub)..." -ForegroundColor Yellow
+    Write-Host "[2/3] Scrittura AppxManifest.xml ufficiale Microsoft Store ($StoreName | $StorePub | v$MsixVersion)..." -ForegroundColor Yellow
     $manifestXml = @"
 <?xml version="1.0" encoding="utf-8"?>
 <Package
@@ -143,7 +193,7 @@ try {
     Write-Host ""
     Write-Host "[OK] Pacchetto Microsoft Store pronto ($mb MB):" -ForegroundColor Green
     Write-Host "     $OutMsix" -ForegroundColor Green
-    Write-Host "     Caricalo direttamente in Microsoft Partner Center -> BagBridge -> Start submission -> Packages!" -ForegroundColor Cyan
+    Write-Host "     Caricalo direttamente in Microsoft Partner Center -> BagBridge -> Update -> Packages!" -ForegroundColor Cyan
 }
 finally {
     if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force -ErrorAction SilentlyContinue }
