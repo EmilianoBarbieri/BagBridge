@@ -826,8 +826,8 @@ def get_thumbnail_jpeg(path: Path, max_size: int, cache_dir: Path) -> bytes | No
             except OSError:
                 pass
 
-        # Fast-path Windows 11: per miniature in griglia di video/PDF/file grandi controlla prima la cache Shell istantanea (~1ms)!
-        if platform.system() == "Windows" and max_size <= 420 and kind in ("video", "pdf", "raw", "model3d"):
+        # Fast-path Windows 11: usa cache Shell solo per miniature piccole (vista elenco), mai per griglia alta qualità!
+        if platform.system() == "Windows" and max_size <= 256 and kind in ("video", "pdf", "raw", "model3d"):
             jpeg_bytes = _windows_shell_cached_thumbnail(path, max_size)
 
         if not jpeg_bytes:

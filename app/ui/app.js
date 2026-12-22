@@ -139,13 +139,52 @@
   function mediaUrl(p) {
     return `/api/media?path=${encodeURIComponent(p)}`;
   }
-  function applyZoomSizes(val) {
-    document.documentElement.style.setProperty("--card-w", val + "px");
-    // In vista elenco scala la riga in modo proporzionale e nitido (28px -> 64px)
-    const rowH = Math.round(26 + ((val - 120) / (340 - 120)) * 38);
-    document.documentElement.style.setProperty("--list-row-h", rowH + "px");
-    const pct = $("#lib-zoom-pct");
-    if (pct) pct.textContent = `${Math.round((Number(val) / 200) * 100)}%`;
+  function normalizeThumbPct(rawVal) {
+    const n = Number(rawVal);
+    if (!Number.isFinite(n) || n <= 0) return 50;
+    if (n > 100) {
+      // Migrazione automatica da vecchi valori in px (120..340) al nuovo range 10..100%
+      const t = Math.max(0, Math.min(1, (n - 120) / 220));
+      return Math.round(18 + t * 62);
+    }
+    return Math.max(10, Math.min(100, Math.round(n)));
+  }
+
+  let _thumbSaveTimer = null;
+  function applyZoomSizes(val, saveDebounced = false) {
+    const pct = normalizeThumbPct(val);
+    const sl = $("#zoom-slider");
+    if (sl && Number(sl.value) !== pct) sl.value = String(pct);
+    const container = $("#items-container");
+    const stageW = Math.max(420, (container?.clientWidth || (window.innerWidth - 600)) - 30);
+    // Monotonicamente crescente dal 10% (miniatura compatta ~110px) al 100% (2-3 grandi anteprime per riga)
+    const minCardW = 110;
+    const maxCardW = Math.min(640, Math.max(420, Math.floor((stageW - 14) / 2)));
+    const t = (pct - 10) / 90;
+    const cardW = Math.round(minCardW + (maxCardW - minCardW) * Math.pow(t, 1.35));
+    document.documentElement.style.setProperty("--card-w", cardW + "px");
+    // Scala anche filmstrip (115px -> 300px) e vista elenco (28px -> 72px)
+    document.documentElement.style.setProperty("--filmstrip-card-w", Math.round(115 + t * 185) + "px");
+    document.documentElement.style.setProperty("--list-row-h", Math.round(28 + t * 44) + "px");
+    const pctEl = $("#lib-zoom-pct");
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (saveDebounced) {
+      clearTimeout(_thumbSaveTimer);
+      _thumbSaveTimer = setTimeout(() => {
+        apiPost("/api/prefs/save", { thumbSize: pct }).catch(() => {});
+      }, 260);
+    }
+  }
+
+  function applyThumbFitMode(mode) {
+    const isFit = mode === "fit";
+    document.body.classList.toggle("lib-thumb-fit", isFit);
+    const btn = $("#btn-thumb-fit");
+    if (btn) {
+      btn.textContent = tr(isFit ? "Fit" : "Fill");
+      btn.classList.toggle("active", !isFit);
+    }
+    try { localStorage.setItem("bagbridge_thumb_fit", isFit ? "fit" : "fill"); } catch (_) {}
   }
   function hexToRgba(hex, alpha) {
     const h = String(hex || "").replace("#", "");
@@ -213,9 +252,32 @@
     updateUndoRenameBtn();
     populateRenamePresets();
 
-    const thumbSz = Number(state.info.prefs?.thumbSize || 200);
-    $("#zoom-slider").value = String(thumbSz);
-    applyZoomSizes(thumbSz);
+    const thumbPct = normalizeThumbPct(state.info.prefs?.thumbSize ?? 50);
+    $("#zoom-slider").value = String(thumbPct);
+    applyZoomSizes(thumbPct);
+    let savedFit = "fill";
+    try { savedFit = localStorage.getItem("bagbridge_thumb_fit") || "fill"; } catch (_) {}
+    applyThumbFitMode(savedFit);
+
+    // Heartbeat leggero per mantenere vivo il server locale Windows 11 anche con Edge Startup Boost
+    try {
+      setInterval(() => {
+        fetch("/api/heartbeat", { cache: "no-store" }).catch(() => {});
+      }, 5000);
+      window.addEventListener("pagehide", () => {
+        try { navigator.sendBeacon?.("/api/heartbeat?closing=1"); } catch (_) {}
+      });
+    } catch (_) {}
+
+    // Ricalcola dimensioni griglia se cambia la larghezza della finestra o delle colonne
+    try {
+      const itemsEl = $("#items-container");
+      if (itemsEl && typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(() => {
+          applyZoomSizes(Number($("#zoom-slider")?.value || 50), false);
+        }).observe(itemsEl);
+      }
+    } catch (_) {}
 
     buildStaticLabelControls();
     bindEvents();
@@ -1283,8 +1345,9 @@
     state.filtered.forEach((it, idx) => {
       const card = document.createElement("div");
       const isSel = state.selectedPaths.has(it.path);
+      const isPrimary = isSel && (state.primarySelectedPath === it.path || (state.selectedPaths.size === 1));
       const lblObj = it.label ? state.labelById[it.label] : null;
-      card.className = "media-card" + (isSel ? " selected" : "") + (it.rating === -1 ? " rejected" : "");
+      card.className = "media-card" + (isSel ? " selected" : "") + (isPrimary ? " primary-selected" : "") + (it.rating === -1 ? " rejected" : "") + (it.isVirtualCopy ? " is-virtual-copy" : "");
       card.dataset.path = it.path;
       card.dataset.idx = String(idx);
       state.cardByPath.set(normPathKey(it.path), card);
@@ -1303,14 +1366,20 @@
         : "";
 
       const primarySrc = hasMediaThumb
-        ? thumbUrl(it.path, isList ? 128 : 340, it.mtimeNs || it.mtime || "", it.devMtime || "")
+        ? thumbUrl(it.path, isList ? 128 : 720, it.mtimeNs || it.mtime || "", it.devMtime || "")
         : sysIconUrl(it.path, isList ? 64 : 256, it.isDir ? (it.label || "0") : (it.ext || "f"));
+
+      const vcBadgeHtml = it.isVirtualCopy
+        ? `<span class="card-vc-badge" title="${esc(tr("Virtual Copy (Sidecar-Only — zero extra disk space)"))}">VC ${esc(it.vcId || "1")}</span>`
+        : "";
 
       card.innerHTML = `
         <div class="card-thumb-box ${useSysIcon ? "sysicon-box" : ""}">
           <div class="card-fallback-icon">${svgFallbackForKind(it.kind, "")}</div>
           <img class="card-img-thumb" loading="lazy" decoding="async" alt="" src="${primarySrc}">
+          <span class="card-sel-chk" aria-hidden="true">✓</span>
           ${!isList ? dotHtml : ""}
+          ${!isList ? vcBadgeHtml : ""}
           ${pillText ? `<span class="card-ext-pill kind-${esc(it.kind)}">${esc(pillText)}</span>` : ""}
           ${it.hasDevelop ? `<span class="card-dev-badge" title="Sviluppo salvato in BagBridge/Settings/">DEV</span>` : ""}
         </div>
@@ -1318,6 +1387,7 @@
           <div class="card-name ${lblObj ? "has-label" : ""}" style="${nameStyle}" title="${esc(it.name)}">${esc(it.name)}</div>
           <div class="card-bottom-row">
             <div class="card-stars">${starsHtml}</div>
+            ${isList ? vcBadgeHtml : ""}
             <span class="card-size">${it.isDir ? "" : formatBytes(it.size)}</span>
             ${isList ? dotHtml : ""}
           </div>
@@ -1432,13 +1502,22 @@
       for (let i = a; i <= b; i++) {
         if (state.filtered[i]) state.selectedPaths.add(state.filtered[i].path);
       }
+      state.primarySelectedPath = it.path;
     } else if (e.ctrlKey || e.metaKey) {
-      if (state.selectedPaths.has(it.path)) state.selectedPaths.delete(it.path);
-      else state.selectedPaths.add(it.path);
+      if (state.selectedPaths.has(it.path)) {
+        state.selectedPaths.delete(it.path);
+        if (state.primarySelectedPath === it.path) {
+          state.primarySelectedPath = Array.from(state.selectedPaths)[0] || "";
+        }
+      } else {
+        state.selectedPaths.add(it.path);
+        state.primarySelectedPath = it.path;
+      }
       state.lastClickedIndex = idx;
     } else {
       state.selectedPaths.clear();
       state.selectedPaths.add(it.path);
+      state.primarySelectedPath = it.path;
       state.lastClickedIndex = idx;
     }
     syncSelectionClasses();
@@ -1447,14 +1526,60 @@
   }
 
   function syncSelectionClasses() {
+    if (!state.primarySelectedPath || !state.selectedPaths.has(state.primarySelectedPath)) {
+      state.primarySelectedPath = Array.from(state.selectedPaths)[0] || "";
+    }
     $$(".media-card", $("#items-container")).forEach((el) => {
-      el.classList.toggle("selected", state.selectedPaths.has(el.dataset.path));
+      const isSel = state.selectedPaths.has(el.dataset.path);
+      el.classList.toggle("selected", isSel);
+      el.classList.toggle("primary-selected", isSel && el.dataset.path === state.primarySelectedPath);
     });
     const selCount = state.selectedPaths.size;
     $("#folder-stats").textContent =
       `${state.filtered.length} elementi` +
       (state.filtered.length !== state.items.length ? ` (su ${state.items.length})` : "") +
       (selCount > 0 ? ` · ${selCount} selezionati` : "");
+  }
+
+  async function createVirtualCopiesForPaths(paths, cloneEdits = true) {
+    const clean = (paths || []).filter(Boolean);
+    if (!clean.length) return [];
+    const r = await apiPost("/api/virtual-copy/create", { paths: clean, cloneEdits });
+    if (r.ok && Array.isArray(r.created) && r.created.length) {
+      await navigateTo(state.currentPath, false);
+      state.selectedPaths.clear();
+      r.created.forEach((c) => state.selectedPaths.add(c.path));
+      state.primarySelectedPath = r.created[0].path;
+      syncSelectionClasses();
+      renderInspector();
+      const cnt = r.created.length;
+      showToast(
+        cloneEdits
+          ? (cnt > 1 ? tr(`Created ${cnt} Virtual Copies (edits cloned)`) : tr(`Virtual Copy created (${r.created[0].vcLabel})`))
+          : (cnt > 1 ? tr(`Created ${cnt} blank Virtual Copies`) : tr(`Blank Virtual Copy created (${r.created[0].vcLabel})`)),
+        2600
+      );
+      return r.created;
+    }
+    showToast(r.errors?.[0] || r.error || tr("Could not create Virtual Copy"));
+    return [];
+  }
+
+  async function deleteVirtualCopiesForPaths(paths) {
+    const vcOnly = (paths || []).filter((p) => /::vc[A-Za-z0-9_-]+$/.test(String(p || "")));
+    if (!vcOnly.length) return [];
+    const msg = vcOnly.length > 1
+      ? tr(`Delete ${vcOnly.length} Virtual Copies? (Original RAW/photo files on disk will NEVER be touched.)`)
+      : tr("Delete this Virtual Copy? (The original file on disk will NOT be touched.)");
+    if (!window.confirm(msg)) return [];
+    const r = await apiPost("/api/virtual-copy/delete", { paths: vcOnly });
+    if (r.ok) {
+      await navigateTo(state.currentPath, false);
+      showToast(vcOnly.length > 1 ? tr(`Deleted ${vcOnly.length} Virtual Copies`) : tr("Virtual Copy deleted"), 2200);
+      return r.deleted || [];
+    }
+    showToast(r.errors?.[0] || r.error || tr("Error deleting Virtual Copy"));
+    return [];
   }
 
   function getSelectedItems() {
@@ -1795,14 +1920,36 @@
     }
 
     const devBtn = $("#ctx-develop-btn");
+    const vcCloneBtn = $("#ctx-vc-clone-btn");
+    const vcBlankBtn = $("#ctx-vc-blank-btn");
+    const vcDelBtn = $("#ctx-vc-del-btn");
     const ewBtn = $("#ctx-edit-with-btn");
     const rstOrigBtn = $("#ctx-reset-orig-btn");
     const selDevImgs = getSelectedItems().filter((it) => !it.isDir && (it.kind === "image" || it.kind === "raw" || it.kind === "hdr"));
+    const selVcs = selDevImgs.filter((it) => it.isVirtualCopy);
     const hasDevImg = !isBg && !fromTree && selDevImgs.length > 0;
     const hasEditedImg = hasDevImg && selDevImgs.some((it) => it.hasDevelop);
     if (devBtn) {
       devBtn.style.display = hasDevImg ? "block" : "none";
       devBtn.textContent = selDevImgs.length > 1 ? `✨ Confronta ${selDevImgs.length} foto in Sviluppo` : "✨ Apri in Sviluppo";
+    }
+    if (vcCloneBtn) {
+      vcCloneBtn.style.display = hasDevImg ? "block" : "none";
+      vcCloneBtn.textContent = selDevImgs.length > 1
+        ? tr(`⧉ Create Virtual Copies (${selDevImgs.length} · Clone Edits)`)
+        : tr("⧉ Create Virtual Copy (Clone Edits)");
+    }
+    if (vcBlankBtn) {
+      vcBlankBtn.style.display = hasDevImg ? "block" : "none";
+      vcBlankBtn.textContent = selDevImgs.length > 1
+        ? tr(`📄 Create Blank Virtual Copies (${selDevImgs.length})`)
+        : tr("📄 Create Blank Virtual Copy");
+    }
+    if (vcDelBtn) {
+      vcDelBtn.style.display = (!isBg && !fromTree && selVcs.length > 0) ? "block" : "none";
+      vcDelBtn.textContent = selVcs.length > 1
+        ? tr(`🗑 Delete ${selVcs.length} Virtual Copies`)
+        : tr("🗑 Delete Virtual Copy");
     }
     if (ewBtn) {
       ewBtn.style.display = hasDevImg ? "block" : "none";
@@ -2603,11 +2750,47 @@
     });
 
     $("#zoom-slider").oninput = (e) => {
-      applyZoomSizes(Number(e.target.value));
+      applyZoomSizes(Number(e.target.value), false);
     };
     $("#zoom-slider").onchange = (e) => {
-      apiPost("/api/prefs/save", { thumbSize: Number(e.target.value) });
+      const pct = normalizeThumbPct(e.target.value);
+      apiPost("/api/prefs/save", { thumbSize: pct });
     };
+    $("#btn-thumb-fit")?.addEventListener("click", () => {
+      const curFit = document.body.classList.contains("lib-thumb-fit");
+      applyThumbFitMode(curFit ? "fill" : "fit");
+    });
+
+    // BLOCCA COMPLETAMENTE LO ZOOM DELL'INTERFACCIA CON CTRL/CMD + ROTELLA & PINCH!
+    // In Libreria ridimensiona le icone/miniature; in Sviluppo con selezioni multiple ridimensiona le anteprime/filmstrip!
+    window.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      if (state.lightboxOpen) {
+        const cur = state.lbFit ? getLbFitScale() : state.lbScale;
+        const clampedDy = Math.max(-140, Math.min(140, e.deltaY));
+        setLbZoomAtPoint(cur * Math.exp(-clampedDy * 0.0045), e.clientX, e.clientY);
+        return;
+      }
+      const ws = document.body.dataset.workspace || "library";
+      if (ws === "library") {
+        const curPct = normalizeThumbPct($("#zoom-slider")?.value || 50);
+        const dir = e.deltaY < 0 ? 1 : -1;
+        const step = Math.abs(e.deltaY) > 45 ? 6 : 3;
+        applyZoomSizes(curPct + dir * step, true);
+        return;
+      }
+      if (ws === "develop") {
+        if (window.BagBridgeDevelop?.handleCtrlWheel) {
+          window.BagBridgeDevelop.handleCtrlWheel(e);
+        }
+        return;
+      }
+    }, { passive: false, capture: true });
+
+    ["gesturestart", "gesturechange", "gestureend"].forEach((evName) => {
+      window.addEventListener(evName, (e) => { e.preventDefault(); }, { passive: false });
+    });
 
     const chkOs = $("#chk-os-sync");
     if (chkOs) {
@@ -2814,6 +2997,16 @@
         }
         return;
       }
+      if (act === "vc-clone" || act === "vc-blank") {
+        const imgs = getSelectedItems().filter((it) => !it.isDir && (it.kind === "image" || it.kind === "raw" || it.kind === "hdr")).map((it) => it.path);
+        if (imgs.length) await createVirtualCopiesForPaths(imgs, act === "vc-clone");
+        return;
+      }
+      if (act === "vc-delete") {
+        const vcs = getSelectedItems().filter((it) => it.isVirtualCopy).map((it) => it.path);
+        if (vcs.length) await deleteVirtualCopiesForPaths(vcs);
+        return;
+      }
       if (act === "edit-with") {
         const imgs = getSelectedItems().filter((it) => !it.isDir && (it.kind === "image" || it.kind === "raw" || it.kind === "hdr")).map((it) => it.path);
         if (imgs.length && window.BagBridgeDevelop?.openEditWithModal) {
@@ -2859,6 +3052,19 @@
       } else if (act === "batch-rename") {
         openBatchRenameModal(targets.length >= 2 ? targets : null);
       } else if (act === "rename") {
+        const selIt = state.itemByPath.get(normPathKey(targetPath));
+        if (selIt && selIt.isVirtualCopy) {
+          const curLbl = selIt.vcLabel || `Copy ${selIt.vcId || 1}`;
+          const nl = window.prompt(tr("Virtual Copy name:"), curLbl);
+          if (nl && nl.trim() && nl.trim() !== curLbl) {
+            const r = await apiPost("/api/virtual-copy/rename", { path: targetPath, label: nl.trim() });
+            if (r.ok) {
+              showToast(tr("Virtual Copy renamed!"));
+              await navigateTo(state.currentPath, false);
+            } else showToast(r.error || tr("Rename error"));
+          }
+          return;
+        }
         const baseName = targetPath.split(/[\\/]/).filter(Boolean).pop() || "";
         const nn = window.prompt("Nuovo nome:", baseName);
         if (nn && nn.trim() && nn.trim() !== baseName) {
@@ -3016,6 +3222,24 @@
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
         const kl = e.key.toLowerCase();
+        // Blocca zoom pagina con Ctrl/Cmd + / - / 0 in Libreria: scala invece le miniature!
+        if (!state.lightboxOpen && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_" || e.key === "0")) {
+          e.preventDefault();
+          const curPct = normalizeThumbPct($("#zoom-slider")?.value || 50);
+          if (e.key === "0") applyZoomSizes(50, true);
+          else if (e.key === "+" || e.key === "=") applyZoomSizes(curPct + 8, true);
+          else applyZoomSizes(curPct - 8, true);
+          return;
+        }
+        // Cmd/Ctrl + ' : Crea Copia Virtuale degli scatti selezionati
+        if (e.key === "'" && state.selectedPaths.size > 0 && !state.lightboxOpen) {
+          const imgs = getSelectedItems().filter((it) => !it.isDir && (it.kind === "image" || it.kind === "raw" || it.kind === "hdr")).map((it) => it.path);
+          if (imgs.length) {
+            e.preventDefault();
+            createVirtualCopiesForPaths(imgs, true);
+            return;
+          }
+        }
         if (kl === "x" && state.selectedPaths.size > 0 && !state.lightboxOpen) {
           e.preventDefault();
           setFileClipboard("cut", Array.from(state.selectedPaths));
@@ -3080,6 +3304,7 @@
         const nxt = Math.max(0, Math.min(state.filtered.length - 1, cur + (e.key === "ArrowRight" ? 1 : -1)));
         state.selectedPaths.clear();
         state.selectedPaths.add(state.filtered[nxt].path);
+        state.primarySelectedPath = state.filtered[nxt].path;
         state.lastClickedIndex = nxt;
         syncSelectionClasses();
         const activeCard = state.cardByPath.get(normPathKey(state.filtered[nxt].path));
@@ -3113,6 +3338,8 @@
     showToast: (msg, ms) => showToast(msg, ms),
     navigateTo: (path, pushHistory = true) => (path ? navigateTo(path, pushHistory) : Promise.resolve()),
     refreshFolder: () => (state.currentPath ? navigateTo(state.currentPath, false) : Promise.resolve()),
+    createVirtualCopy: (paths, cloneEdits = true) => createVirtualCopiesForPaths(paths, cloneEdits),
+    deleteVirtualCopy: (paths) => deleteVirtualCopiesForPaths(paths),
     getTheme: () => state.theme || "dark",
     applyTheme: (mode) => applyTheme(mode),
     getLibraryLayout: () => {
@@ -3121,7 +3348,7 @@
         leftW: parseInt(rootStyle.getPropertyValue("--left-w"), 10) || 278,
         rightW: parseInt(rootStyle.getPropertyValue("--right-w"), 10) || 306,
         viewMode: state.viewMode || "grid",
-        thumbSize: Number($("#zoom-slider")?.value || 200),
+        thumbSize: normalizeThumbPct($("#zoom-slider")?.value || 50),
         sortBy: state.sortBy || "name",
         sortAsc: state.sortAsc !== false,
       };
@@ -3136,7 +3363,7 @@
         try { localStorage.setItem("bagbridge_right_w", String(cfg.rightW)); } catch (_) {}
       }
       if (cfg.thumbSize) {
-        const sz = Math.max(120, Math.min(340, Number(cfg.thumbSize)));
+        const sz = normalizeThumbPct(cfg.thumbSize);
         const sl = $("#zoom-slider");
         if (sl) sl.value = String(sz);
         applyZoomSizes(sz);
@@ -3171,7 +3398,7 @@
         const img = card.querySelector("img.card-img-thumb");
         if (img) {
           const isList = state.viewMode === "list";
-          img.src = thumbUrl(path, isList ? 128 : 340, it?.mtimeNs || it?.mtime || "", dv);
+          img.src = thumbUrl(path, isList ? 128 : 720, it?.mtimeNs || it?.mtime || "", dv);
         }
       }
       if (state.inspectorPreviewPath && normPathKey(state.inspectorPreviewPath) === key) {

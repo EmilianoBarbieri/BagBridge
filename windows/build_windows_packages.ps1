@@ -8,8 +8,8 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-$Version = "2.25.0"
-$MsixVersion = "2.25.0.0"
+$Version = "2.26.0"
+$MsixVersion = "2.26.0.0"
 $Publisher = "CN=Emiliano Barbieri"
 $ReleaseOutDir = (Join-Path $PSScriptRoot "dist")
 if (-not (Test-Path $ReleaseOutDir)) { New-Item -ItemType Directory -Force -Path $ReleaseOutDir | Out-Null }

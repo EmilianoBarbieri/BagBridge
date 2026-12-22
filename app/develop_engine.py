@@ -21,6 +21,7 @@ import json
 import os
 import platform
 import queue
+import re
 import shutil
 import struct
 import subprocess
@@ -37,8 +38,28 @@ SIDECAR_FOLDER_NAME = "BagBridge"
 SETTINGS_SUBDIR = "Settings"
 MASKS_SUBDIR = "Masks"
 DEV_EXT = ".bagdev.json"
+VC_SEP = "::vc"
+_VC_PATH_RE = re.compile(r"^(.*)::vc([A-Za-z0-9_-]+)$")
+_VC_FILE_RE = re.compile(r"^(.+?)\.vc([A-Za-z0-9_-]+)\.bagdev\.json$", re.IGNORECASE)
 
 _DEV_SEM = threading.Semaphore(2)
+
+
+def split_virtual_path(path_or_str: str | Path) -> tuple[Path, str | None]:
+    """Separa `/cartella/IMG.NEF::vc1` -> `(Path('/cartella/IMG.NEF'), '1')`; altrimenti `(Path, None)`."""
+    s = str(path_or_str or "")
+    m = _VC_PATH_RE.match(s)
+    if m:
+        return Path(m.group(1)), m.group(2)
+    return Path(s), None
+
+
+def make_virtual_path(real_path: Path, vc_id: str | None) -> str:
+    return f"{str(real_path)}{VC_SEP}{vc_id}" if vc_id else str(real_path)
+
+
+def _sidecar_stem_for(image_path: Path, vc_id: str | None = None) -> str:
+    return f"{image_path.name}.vc{vc_id}" if vc_id else image_path.name
 
 
 def default_develop_settings() -> dict[str, Any]:
@@ -211,12 +232,12 @@ def develop_proxy_path(image_path: Path) -> Path:
     return develop_proxies_dir(image_path.parent) / f"{image_path.name}.preview.jpg"
 
 
-def develop_thumb_path(image_path: Path) -> Path:
-    return develop_thumbs_dir(image_path.parent) / f"{image_path.name}.edited.jpg"
+def develop_thumb_path(image_path: Path, vc_id: str | None = None) -> Path:
+    return develop_thumbs_dir(image_path.parent) / f"{_sidecar_stem_for(image_path, vc_id)}.edited.jpg"
 
 
-def develop_sidecar_path(image_path: Path) -> Path:
-    return develop_settings_dir(image_path.parent) / f"{image_path.name}{DEV_EXT}"
+def develop_sidecar_path(image_path: Path, vc_id: str | None = None) -> Path:
+    return develop_settings_dir(image_path.parent) / f"{_sidecar_stem_for(image_path, vc_id)}{DEV_EXT}"
 
 
 def _find_child_dir_ci(parent: Path, target_lower: str) -> Path | None:
@@ -284,17 +305,18 @@ def resolve_session_thumbs_dir(folder: Path) -> Path | None:
     return None
 
 
-def resolve_develop_sidecar_path(image_path: Path) -> Path | None:
+def resolve_develop_sidecar_path(image_path: Path, vc_id: str | None = None) -> Path | None:
     """Cerca prima nella sottocartella di sessione (anche case-insensitive tra OS diversi), poi accanto al file."""
-    std = develop_sidecar_path(image_path)
+    std = develop_sidecar_path(image_path, vc_id=vc_id)
     if std.is_file():
         return std
+    fname = f"{_sidecar_stem_for(image_path, vc_id)}{DEV_EXT}"
     sdir = resolve_session_settings_dir(image_path.parent)
     if sdir and sdir.is_dir():
-        cand = sdir / f"{image_path.name}{DEV_EXT}"
+        cand = sdir / fname
         if cand.is_file():
             return cand
-        want_lower = f"{image_path.name}{DEV_EXT}".lower()
+        want_lower = fname.lower()
         try:
             with os.scandir(sdir) as it:
                 for entry in it:
@@ -303,7 +325,7 @@ def resolve_develop_sidecar_path(image_path: Path) -> Path | None:
         except OSError:
             pass
     # Fallback: eventuale sidecar sciolto direttamente accanto allo scatto
-    loose = image_path.parent / f"{image_path.name}{DEV_EXT}"
+    loose = image_path.parent / fname
     if loose.is_file():
         return loose
     return None
@@ -370,6 +392,8 @@ def list_developed_map_in_folder(folder: Path) -> tuple[dict[str, dict[str, Any]
             with os.scandir(d) as it:
                 for entry in it:
                     if entry.is_file() and entry.name.lower().endswith(DEV_EXT):
+                        if _VC_FILE_RE.match(entry.name):
+                            continue  # Le copie virtuali sono gestite da list_virtual_copies_in_folder
                         key = entry.name[: -len(DEV_EXT)].lower()
                         if key in out:
                             continue
@@ -399,17 +423,293 @@ def list_developed_map_in_folder(folder: Path) -> tuple[dict[str, dict[str, Any]
     return out, sdir_str
 
 
+def list_virtual_copies_in_folder(folder: Path) -> dict[str, list[dict[str, Any]]]:
+    """
+    Scansiona le Copie Virtuali (`<foto>.vc<N>.bagdev.json`) nella cartella sessione
+    restituendo una mappa `source_name.lower() -> [lista copie virtuali ordinate]`.
+    100% Sidecar-Only e portabile tra Mac e Windows!
+    """
+    by_master: dict[str, list[dict[str, Any]]] = {}
+    sdir = resolve_session_settings_dir(folder)
+    thumbs_by_key: dict[str, float] = {}
+    tdir = resolve_session_thumbs_dir(folder)
+    if tdir and tdir.is_dir():
+        suffix_t = ".edited.jpg"
+        try:
+            with os.scandir(tdir) as it:
+                for entry in it:
+                    if entry.is_file() and entry.name.lower().endswith(suffix_t):
+                        try:
+                            st = entry.stat()
+                            if st.st_size > 512:
+                                thumbs_by_key[entry.name[: -len(suffix_t)].lower()] = st.st_mtime
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+
+    seen: set[str] = set()
+    scan_dirs = [d for d in (sdir, folder) if d and d.is_dir()]
+    for d in scan_dirs:
+        try:
+            with os.scandir(d) as it:
+                for entry in it:
+                    if not entry.is_file():
+                        continue
+                    m = _VC_FILE_RE.match(entry.name)
+                    if not m:
+                        continue
+                    src_name = m.group(1)
+                    vc_id = m.group(2)
+                    dedupe = f"{src_name.lower()}::vc{vc_id.lower()}"
+                    if dedupe in seen:
+                        continue
+                    seen.add(dedupe)
+                    try:
+                        sc_st = entry.stat()
+                        sc_mt = sc_st.st_mtime
+                        sc_ns = sc_st.st_mtime_ns
+                    except OSError:
+                        sc_mt = 0.0
+                        sc_ns = 0
+                    vc_meta: dict[str, Any] = {}
+                    has_dev = False
+                    try:
+                        raw = json.loads(Path(entry.path).read_text(encoding="utf-8"))
+                        if isinstance(raw, dict):
+                            vc_meta = raw.get("virtualCopy") if isinstance(raw.get("virtualCopy"), dict) else {}
+                            st_data = raw.get("settings") if isinstance(raw.get("settings"), dict) else {}
+                            has_dev = not is_default_develop(_deep_merge_develop(default_develop_settings(), st_data))
+                    except Exception:
+                        pass
+                    stem_key = f"{src_name}.vc{vc_id}".lower()
+                    th_mt = thumbs_by_key.get(stem_key, 0.0)
+                    fresh = (not has_dev) or (th_mt > 0.0 and th_mt >= (sc_mt - 1.0))
+                    dev_tag = int(max(sc_ns, int(th_mt * 1e9)))
+                    label_txt = str(vc_meta.get("label") or f"Copy {vc_id}").strip() or f"Copy {vc_id}"
+                    by_master.setdefault(src_name.lower(), []).append({
+                        "vcId": vc_id,
+                        "vcLabel": label_txt,
+                        "rating": int(vc_meta.get("rating", 0) or 0),
+                        "label": str(vc_meta.get("colorLabel") or ""),
+                        "tags": list(vc_meta.get("tags") or []),
+                        "notes": str(vc_meta.get("notes") or ""),
+                        "hasDevelop": has_dev,
+                        "devMtime": dev_tag,
+                        "thumbFresh": fresh,
+                        "needsThumbRender": has_dev and (not fresh),
+                    })
+        except OSError:
+            pass
+
+    def _vc_sort_key(rec: dict[str, Any]) -> tuple[int, str]:
+        vid = str(rec.get("vcId") or "")
+        return (0, vid.zfill(8)) if vid.isdigit() else (1, vid.lower())
+
+    for k in by_master:
+        by_master[k].sort(key=_vc_sort_key)
+    return by_master
+
+
+def _read_vc_meta_block(sc: Path | None, vc_id: str) -> dict[str, Any]:
+    default_vc = {
+        "id": vc_id,
+        "label": f"Copy {vc_id}",
+        "createdAt": dt.datetime.now().isoformat(timespec="seconds"),
+        "rating": 0,
+        "colorLabel": "",
+        "tags": [],
+        "notes": "",
+    }
+    if sc and sc.is_file():
+        try:
+            raw = json.loads(sc.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("virtualCopy"), dict):
+                default_vc.update(raw["virtualCopy"])
+                default_vc["id"] = vc_id
+        except Exception:
+            pass
+    return default_vc
+
+
+def read_virtual_copy_metadata(image_path: Path, vc_id: str) -> dict[str, Any]:
+    sc = resolve_develop_sidecar_path(image_path, vc_id=vc_id)
+    vcm = _read_vc_meta_block(sc, vc_id)
+    return {
+        "rating": int(vcm.get("rating", 0) or 0),
+        "label": str(vcm.get("colorLabel") or ""),
+        "tags": list(vcm.get("tags") or []),
+        "notes": str(vcm.get("notes") or ""),
+        "storage": "virtual_copy",
+        "vcLabel": str(vcm.get("label") or f"Copy {vc_id}"),
+    }
+
+
+def write_virtual_copy_metadata(image_path: Path, vc_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+    sc = resolve_develop_sidecar_path(image_path, vc_id=vc_id) or develop_sidecar_path(image_path, vc_id=vc_id)
+    vcm = _read_vc_meta_block(sc, vc_id)
+    if "rating" in updates:
+        vcm["rating"] = max(-1, min(5, int(updates["rating"])))
+    if "label" in updates:
+        vcm["colorLabel"] = str(updates["label"] or "")
+    if "notes" in updates:
+        vcm["notes"] = str(updates["notes"] or "")
+    if "tags" in updates and isinstance(updates["tags"], list):
+        vcm["tags"] = [str(x).strip() for x in updates["tags"] if str(x).strip()]
+    if "vcLabel" in updates and str(updates["vcLabel"]).strip():
+        vcm["label"] = str(updates["vcLabel"]).strip()
+
+    settings, _ = read_develop_settings(image_path, vc_id=vc_id)
+    write_develop_settings(image_path, settings, vc_id=vc_id, vc_meta_override=vcm)
+    return read_virtual_copy_metadata(image_path, vc_id)
+
+
+def create_virtual_copy(
+    source_path_str: str,
+    clone_edits: bool = True,
+    label: str = "",
+    initial_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Crea una nuova Copia Virtuale (`<foto>::vc<N>`) salvata in `BagBridge/Settings/<foto>.vc<N>.bagdev.json`.
+    Se `clone_edits=True` clona tutte le regolazioni e duplica le maschere PNG 2048px così ogni variante è indipendente!
+    """
+    real_path, src_vc_id = split_virtual_path(source_path_str)
+    if not real_path.is_file():
+        return {"ok": False, "error": "File sorgente non trovato"}
+
+    sdir = develop_settings_dir(real_path.parent)
+    sdir.mkdir(parents=True, exist_ok=True)
+
+    # Trova il prossimo ID numerico libero (1, 2, 3...)
+    existing_nums: set[int] = set()
+    for d in [d for d in (resolve_session_settings_dir(real_path.parent), sdir, real_path.parent) if d and d.is_dir()]:
+        try:
+            with os.scandir(d) as it:
+                for entry in it:
+                    if not entry.is_file():
+                        continue
+                    m = _VC_FILE_RE.match(entry.name)
+                    if m and m.group(1).lower() == real_path.name.lower() and m.group(2).isdigit():
+                        existing_nums.add(int(m.group(2)))
+        except OSError:
+            pass
+    next_n = 1
+    while next_n in existing_nums:
+        next_n += 1
+    new_vc_id = str(next_n)
+    vc_label = label.strip() if label and label.strip() else f"Copy {next_n}"
+
+    if clone_edits:
+        src_settings, _ = read_develop_settings(real_path, vc_id=src_vc_id)
+        settings = copy.deepcopy(src_settings)
+        # Duplica eventuali maschere PNG così la copia virtuale ha maschere indipendenti
+        src_mdir = resolve_session_masks_dir(real_path.parent) or develop_masks_dir(real_path.parent)
+        dst_mdir = develop_masks_dir(real_path.parent)
+        new_layers = []
+        for lyr in (settings.get("layers") or []):
+            if not isinstance(lyr, dict):
+                continue
+            nl = copy.deepcopy(lyr)
+            new_id = f"l_{uuid.uuid4().hex[:10]}"
+            nl["id"] = new_id
+            old_mf = str(nl.get("maskFile") or "").strip()
+            nl["maskFile"] = ""
+            if old_mf:
+                src_mask = src_mdir / Path(old_mf).name
+                if src_mask.is_file():
+                    try:
+                        dst_mdir.mkdir(parents=True, exist_ok=True)
+                        new_mf = f"{real_path.name}__vc{new_vc_id}_{new_id}.png"
+                        shutil.copy2(src_mask, dst_mdir / new_mf)
+                        nl["maskFile"] = new_mf
+                    except OSError:
+                        pass
+            new_layers.append(nl)
+        settings["layers"] = new_layers
+    else:
+        settings = default_develop_settings()
+
+    meta_src = initial_meta or {}
+    if src_vc_id and not initial_meta:
+        meta_src = read_virtual_copy_metadata(real_path, src_vc_id)
+
+    vc_meta = {
+        "id": new_vc_id,
+        "label": vc_label,
+        "createdAt": dt.datetime.now().isoformat(timespec="seconds"),
+        "rating": int(meta_src.get("rating", 0) or 0),
+        "colorLabel": str(meta_src.get("label") or meta_src.get("colorLabel") or ""),
+        "tags": list(meta_src.get("tags") or []),
+        "notes": str(meta_src.get("notes") or ""),
+    }
+
+    res = write_develop_settings(real_path, settings, vc_id=new_vc_id, vc_meta_override=vc_meta)
+    # Se cloniamo le modifiche e esiste già una miniatura sviluppata del sorgente, copiala subito per risposta istantanea
+    if clone_edits:
+        src_th = develop_thumb_path(real_path, vc_id=src_vc_id)
+        dst_th = develop_thumb_path(real_path, vc_id=new_vc_id)
+        if src_th.is_file():
+            try:
+                dst_th.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_th, dst_th)
+            except OSError:
+                pass
+
+    return {
+        "ok": True,
+        "path": make_virtual_path(real_path, new_vc_id),
+        "masterPath": str(real_path),
+        "vcId": new_vc_id,
+        "vcLabel": vc_label,
+        "hasDevelop": bool(res.get("hasDevelop")),
+        "sidecar": res.get("sidecar", ""),
+    }
+
+
+def delete_virtual_copy(vc_path_str: str) -> dict[str, Any]:
+    """Elimina ESCLUSIVAMENTE la Copia Virtuale (sidecar .vcN.bagdev.json, maschere __vcN_ e thumb). MAI il file originale!"""
+    real_path, vc_id = split_virtual_path(vc_path_str)
+    if not vc_id:
+        return {"ok": False, "error": "Non è una copia virtuale (file originale protetto)"}
+    sc = resolve_develop_sidecar_path(real_path, vc_id=vc_id) or develop_sidecar_path(real_path, vc_id=vc_id)
+    mdir = resolve_session_masks_dir(real_path.parent) or develop_masks_dir(real_path.parent)
+    tp = develop_thumb_path(real_path, vc_id=vc_id)
+    mask_names: set[str] = set()
+    try:
+        tp.unlink(missing_ok=True)
+        if sc.is_file():
+            try:
+                raw = json.loads(sc.read_text(encoding="utf-8"))
+                st_obj = raw.get("settings") if isinstance(raw, dict) and isinstance(raw.get("settings"), dict) else raw
+                if isinstance(st_obj, dict) and isinstance(st_obj.get("layers"), list):
+                    for lyr in st_obj["layers"]:
+                        if isinstance(lyr, dict) and lyr.get("maskFile"):
+                            mask_names.add(Path(str(lyr["maskFile"])).name)
+            except Exception:
+                pass
+            sc.unlink()
+        if mdir.is_dir():
+            prefix = f"{real_path.name}__vc{vc_id}_"
+            for item in list(mdir.iterdir()):
+                if item.is_file() and (item.name in mask_names or item.name.startswith(prefix)):
+                    item.unlink(missing_ok=True)
+    except OSError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "deleted": vc_path_str, "masterPath": str(real_path)}
+
+
 def list_developed_filenames_in_folder(folder: Path) -> set[str]:
     """Restituisce in O(1) per file i nomi immagine che hanno un sidecar di regolazioni."""
     m, _ = list_developed_map_in_folder(folder)
     return set(m.keys())
 
 
-def save_develop_thumb(image_path: Path, jpg_bytes: bytes) -> dict[str, Any]:
-    """Salva la miniatura sviluppata portabile in `<cartella>/BagBridge/Cache/Thumbs/<nome>.edited.jpg`."""
+def save_develop_thumb(image_path: Path, jpg_bytes: bytes, vc_id: str | None = None) -> dict[str, Any]:
+    """Salva la miniatura sviluppata portabile in `<cartella>/BagBridge/Cache/Thumbs/<nome>[.vcN].edited.jpg`."""
     if not image_path.is_file() or not jpg_bytes or len(jpg_bytes) < 256:
         return {"ok": False, "error": "Dati miniatura non validi"}
-    tp = develop_thumb_path(image_path)
+    tp = develop_thumb_path(image_path, vc_id=vc_id)
     try:
         tp.parent.mkdir(parents=True, exist_ok=True)
         tmp = tp.with_suffix(".tmp")
@@ -421,20 +721,20 @@ def save_develop_thumb(image_path: Path, jpg_bytes: bytes) -> dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
 
-def get_develop_edited_thumb_jpeg(image_path: Path, max_size: int = 360) -> bytes | None:
+def get_develop_edited_thumb_jpeg(image_path: Path, max_size: int = 360, vc_id: str | None = None) -> bytes | None:
     """
-    Se la foto ha regolazioni salvate nella sottocartella di sessione (`BagBridge/Settings/`)
-    e una miniatura renderizzata valida in `BagBridge/Cache/Thumbs/<nome>.edited.jpg`,
+    Se la foto (o la sua copia virtuale) ha regolazioni salvate nella sottocartella di sessione (`BagBridge/Settings/`)
+    e una miniatura renderizzata valida in `BagBridge/Cache/Thumbs/<nome>[.vcN].edited.jpg`,
     restituisce direttamente la miniatura sviluppata (portabile su qualunque computer!).
     """
-    sc = resolve_develop_sidecar_path(image_path)
+    sc = resolve_develop_sidecar_path(image_path, vc_id=vc_id)
     if not sc or not sc.is_file():
         return None
-    tp = develop_thumb_path(image_path)
+    tp = develop_thumb_path(image_path, vc_id=vc_id)
     if not tp.is_file():
         tdir = resolve_session_thumbs_dir(image_path.parent)
         if tdir and tdir.is_dir():
-            want = f"{image_path.name}.edited.jpg".lower()
+            want = f"{_sidecar_stem_for(image_path, vc_id)}.edited.jpg".lower()
             try:
                 with os.scandir(tdir) as it:
                     for entry in it:
@@ -482,7 +782,7 @@ def _deep_merge_develop(base: dict[str, Any], incoming: dict[str, Any]) -> dict[
                                 out[k][sub_k][ck] = float(sub_v[ck])
                             except (TypeError, ValueError):
                                 pass
-        elif k in ("cameraProfile", "crop", "lens", "geometry", "colorPick", "bw", "skinTone", "filmSim", "lut", "grain", "vignettePro") and isinstance(v, dict) and isinstance(out.get(k), dict):
+        elif k in ("cameraProfile", "crop", "lens", "geometry", "colorPick", "bw", "skinTone", "filmSim", "lut", "grain", "vignettePro", "denoise") and isinstance(v, dict) and isinstance(out.get(k), dict):
             for sub_k, sub_v in v.items():
                 if sub_k in out[k]:
                     if isinstance(out[k][sub_k], bool):
@@ -520,7 +820,7 @@ def _deep_merge_develop(base: dict[str, Any], incoming: dict[str, Any]) -> dict[
                 pts.sort(key=lambda pt: pt[0])
                 # Semplifica vecchie curve identità a 5 punti (v2.18 e prec.) in curva libera a 2 estremi
                 out[k] = [[0.0, 0.0], [1.0, 1.0]] if _is_identity_curve(pts) else pts
-        elif k in ("layers", "retouch") and isinstance(v, list):
+        elif k in ("layers", "retouch", "paths") and isinstance(v, list):
             out[k] = v
         elif k in out:
             if isinstance(out[k], float):
@@ -592,7 +892,10 @@ def is_default_develop(settings: dict[str, Any]) -> bool:
         or bool(geo.get("guides"))
     ):
         return False
-    if s.get("layers") or s.get("retouch"):
+    if s.get("layers") or s.get("retouch") or s.get("paths"):
+        return False
+    dn = s.get("denoise") or {}
+    if abs(float(dn.get("luma", 0.0))) > 1e-4 or abs(float(dn.get("chroma", 0.0))) > 1e-4:
         return False
     if (s.get("filmSim") or {}).get("preset", "none") != "none":
         return False
@@ -613,51 +916,67 @@ def is_default_develop(settings: dict[str, Any]) -> bool:
     return True
 
 
-def read_develop_settings(image_path: Path) -> tuple[dict[str, Any], bool]:
-    """Legge prima le regolazioni dalla sottocartella di sessione `BagBridge/Settings/<nome>.bagdev.json`."""
+def read_develop_settings(image_path: Path, vc_id: str | None = None) -> tuple[dict[str, Any], bool]:
+    """Legge prima le regolazioni dalla sottocartella di sessione `BagBridge/Settings/<nome>[.vcN].bagdev.json`."""
     base = default_develop_settings()
-    sc = resolve_develop_sidecar_path(image_path)
+    sc = resolve_develop_sidecar_path(image_path, vc_id=vc_id)
     if not sc or not sc.is_file():
         return base, False
     try:
         raw = json.loads(sc.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
             settings_data = raw.get("settings") if isinstance(raw.get("settings"), dict) else raw
-            return _deep_merge_develop(base, settings_data), True
+            merged = _deep_merge_develop(base, settings_data)
+            has_dev = not is_default_develop(merged) if vc_id else True
+            return merged, has_dev
     except Exception:
         pass
     return base, False
 
 
-def write_develop_settings(image_path: Path, settings: dict[str, Any]) -> dict[str, Any]:
+def write_develop_settings(
+    image_path: Path,
+    settings: dict[str, Any],
+    vc_id: str | None = None,
+    vc_meta_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Salva le regolazioni nella cartella visibile `BagBridge/Settings/` accanto agli scatti."""
     merged = _deep_merge_develop(default_develop_settings(), settings)
-    sc = develop_sidecar_path(image_path)
+    sc = develop_sidecar_path(image_path, vc_id=vc_id)
+    is_def = is_default_develop(merged)
 
-    if is_default_develop(merged):
+    if is_def and not vc_id:
         reset_develop_settings(image_path)
         return {"ok": True, "settings": merged, "hasDevelop": False, "sidecar": str(sc)}
 
     sc.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
+    payload: dict[str, Any] = {
         "app": "BagBridge",
         "formatVersion": 1,
         "sourceFile": image_path.name,
         "updatedAt": dt.datetime.now().isoformat(timespec="seconds"),
         "settings": merged,
     }
+    if vc_id:
+        payload["virtualCopy"] = vc_meta_override if isinstance(vc_meta_override, dict) else _read_vc_meta_block(sc, vc_id)
+        if is_def:
+            try:
+                develop_thumb_path(image_path, vc_id=vc_id).unlink(missing_ok=True)
+            except OSError:
+                pass
     tmp = sc.with_suffix(sc.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, sc)
-    return {"ok": True, "settings": merged, "hasDevelop": True, "sidecar": str(sc)}
+    return {"ok": True, "settings": merged, "hasDevelop": not is_def, "sidecar": str(sc)}
 
 
-def reset_develop_settings(image_path: Path) -> dict[str, Any]:
-    """Rimuove tutte le modifiche di sviluppo (sidecar .bagdev.json e tutte le maschere PNG in BagBridge/Masks/)."""
-    sc = resolve_develop_sidecar_path(image_path) or develop_sidecar_path(image_path)
+def reset_develop_settings(image_path: Path, vc_id: str | None = None) -> dict[str, Any]:
+    """Rimuove le modifiche di sviluppo (per una Copia Virtuale azzera le modifiche preservando la variante!)."""
+    sc = resolve_develop_sidecar_path(image_path, vc_id=vc_id) or develop_sidecar_path(image_path, vc_id=vc_id)
     mdir = resolve_session_masks_dir(image_path.parent) or develop_masks_dir(image_path.parent)
-    tp = develop_thumb_path(image_path)
+    tp = develop_thumb_path(image_path, vc_id=vc_id)
     mask_names: set[str] = set()
+    vc_meta_keep = _read_vc_meta_block(sc, vc_id) if vc_id else None
     try:
         tp.unlink(missing_ok=True)
         if sc.is_file():
@@ -670,20 +989,31 @@ def reset_develop_settings(image_path: Path) -> dict[str, Any]:
                             mask_names.add(Path(str(lyr["maskFile"])).name)
             except Exception:
                 pass
-            sc.unlink()
+            if not vc_id:
+                sc.unlink()
         if mdir.is_dir():
-            prefix = f"{image_path.name}_"
-            for item in list(mdir.iterdir()):
-                if item.is_file() and (item.name in mask_names or item.name.startswith(prefix)):
-                    item.unlink(missing_ok=True)
+            if vc_id:
+                prefix = f"{image_path.name}__vc{vc_id}_"
+                for item in list(mdir.iterdir()):
+                    if item.is_file() and (item.name in mask_names or item.name.startswith(prefix)):
+                        item.unlink(missing_ok=True)
+            else:
+                prefix = f"{image_path.name}_"
+                vc_prefix = f"{image_path.name}__vc"
+                for item in list(mdir.iterdir()):
+                    if item.is_file() and not item.name.startswith(vc_prefix) and (item.name in mask_names or item.name.startswith(prefix)):
+                        item.unlink(missing_ok=True)
             if not any(mdir.iterdir()):
                 mdir.rmdir()
-        sdir = sc.parent
-        if sdir.is_dir() and not any(sdir.iterdir()):
-            sdir.rmdir()
-        bdir = sdir.parent
-        if bdir.is_dir() and not any(bdir.iterdir()):
-            bdir.rmdir()
+        if vc_id:
+            write_develop_settings(image_path, default_develop_settings(), vc_id=vc_id, vc_meta_override=vc_meta_keep)
+        else:
+            sdir = sc.parent
+            if sdir.is_dir() and not any(sdir.iterdir()):
+                sdir.rmdir()
+            bdir = sdir.parent
+            if bdir.is_dir() and not any(bdir.iterdir()):
+                bdir.rmdir()
     except OSError:
         pass
     return {"ok": True, "settings": default_develop_settings(), "hasDevelop": False}
@@ -721,6 +1051,26 @@ def rename_develop_sidecar(old_path: Path, new_path: Path) -> None:
             old_th.rename(new_th)
         except OSError:
             pass
+    # Sposta anche eventuali Copie Virtuali (.vcN.bagdev.json & .vcN.edited.jpg) collegate al file
+    sdir = resolve_session_settings_dir(old_path.parent) or develop_settings_dir(old_path.parent)
+    if sdir.is_dir():
+        try:
+            for item in list(sdir.iterdir()):
+                if not item.is_file():
+                    continue
+                m = _VC_FILE_RE.match(item.name)
+                if m and m.group(1).lower() == old_path.name.lower():
+                    vid = m.group(2)
+                    dst_vc = develop_sidecar_path(new_path, vc_id=vid)
+                    dst_vc.parent.mkdir(parents=True, exist_ok=True)
+                    item.rename(dst_vc)
+                    old_vth = develop_thumb_path(old_path, vc_id=vid)
+                    if old_vth.is_file():
+                        new_vth = develop_thumb_path(new_path, vc_id=vid)
+                        new_vth.parent.mkdir(parents=True, exist_ok=True)
+                        old_vth.rename(new_vth)
+        except OSError:
+            pass
 
 
 def copy_develop_sidecar(
@@ -729,6 +1079,8 @@ def copy_develop_sidecar(
     include_crop: bool = False,
     include_layers: bool = True,
     override_settings: dict[str, Any] | None = None,
+    target_vc_id: str | None = None,
+    source_vc_id: str | None = None,
 ) -> dict[str, Any]:
     """
     Copia le regolazioni di sviluppo (e opzionalmente livelli/maschere PNG) su uno scatto di destinazione
@@ -737,7 +1089,7 @@ def copy_develop_sidecar(
     if isinstance(override_settings, dict):
         src_settings = copy.deepcopy(override_settings)
     elif source_path and source_path.is_file():
-        src_settings, has_dev = read_develop_settings(source_path)
+        src_settings, has_dev = read_develop_settings(source_path, vc_id=source_vc_id)
         if not has_dev:
             return {"ok": True, "applied": False, "hasDevelop": False}
     else:
@@ -770,7 +1122,7 @@ def copy_develop_sidecar(
                 if src_mask.is_file():
                     try:
                         dst_mdir.mkdir(parents=True, exist_ok=True)
-                        new_mf = f"{target_path.name}_{new_id}.png"
+                        new_mf = f"{target_path.name}__vc{target_vc_id}_{new_id}.png" if target_vc_id else f"{target_path.name}_{new_id}.png"
                         shutil.copy2(src_mask, dst_mdir / new_mf)
                         nl["maskFile"] = new_mf
                         copied_masks += 1
@@ -779,10 +1131,10 @@ def copy_develop_sidecar(
             new_layers.append(nl)
         merged["layers"] = new_layers
 
-    if is_default_develop(merged):
+    if is_default_develop(merged) and not target_vc_id:
         return {"ok": True, "applied": False, "hasDevelop": False}
 
-    res = write_develop_settings(target_path, merged)
+    res = write_develop_settings(target_path, merged, vc_id=target_vc_id)
     return {
         "ok": True,
         "applied": bool(res.get("hasDevelop")),
@@ -1413,14 +1765,14 @@ def _pil_convert_to_srgb(im):
     return (im.convert("RGB") if im.mode != "RGB" else im), None
 
 
-def save_layer_mask_png(image_path: Path, layer_id: str, mask_data_url: str) -> dict[str, Any]:
-    """Salva la maschera PNG del livello dentro <cartella>/BagBridge/Masks/<foto>_<layerId>.png."""
+def save_layer_mask_png(image_path: Path, layer_id: str, mask_data_url: str, vc_id: str | None = None) -> dict[str, Any]:
+    """Salva la maschera PNG del livello dentro <cartella>/BagBridge/Masks/<foto>[__vcN]_<layerId>.png."""
     if not mask_data_url or "," not in mask_data_url:
         return {"ok": False, "error": "Dati maschera non validi"}
     safe_lid = "".join(c for c in str(layer_id) if c.isalnum() or c in ("_", "-"))[:40] or "layer"
     mdir = develop_masks_dir(image_path.parent)
     mdir.mkdir(parents=True, exist_ok=True)
-    mfile = mdir / f"{image_path.name}_{safe_lid}.png"
+    mfile = mdir / (f"{image_path.name}__vc{vc_id}_{safe_lid}.png" if vc_id else f"{image_path.name}_{safe_lid}.png")
     raw = base64.b64decode(mask_data_url.split(",", 1)[1])
     tmp = mfile.with_suffix(".tmp")
     tmp.write_bytes(raw)
@@ -1653,6 +2005,7 @@ def save_developed_export(
     counter: int = 1,
     bit_depth: int = 8,
     same_folder: bool = False,
+    vc_id: str | None = None,
 ) -> dict[str, Any]:
     """
     Salva l'immagine sviluppata in JPG / PNG / WebP / TIFF (8 o 16 bit) / PSD (8 o 16 bit) / PSB (8 o 16 bit)
@@ -1697,6 +2050,8 @@ def save_developed_export(
         stem = _format_export_stem(source_path, name_format, recipe_name, fmt_clean, counter=counter)
     else:
         stem = source_path.stem + (suffix or "")
+    if vc_id:
+        stem = f"{stem}_vc{vc_id}"
     out_file = out_folder / f"{stem}{ext_map[fmt_clean]}"
 
     idx = 1

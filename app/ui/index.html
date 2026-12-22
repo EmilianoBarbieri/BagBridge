@@ -85,10 +85,11 @@
           <button class="tbtn" data-vmode="list" title="List View">☰</button>
         </div>
 
-        <div class="lib-zoom-wrap" title="Thumbnail size (with ticks)">
-          <input type="range" id="zoom-slider" class="zoom-slider dev-range" min="120" max="340" step="10" value="200" list="lib-zoom-ticks">
-          <datalist id="lib-zoom-ticks"><option value="120"><option value="160"><option value="200"><option value="260"><option value="340"></datalist>
-          <span class="lib-zoom-pct" id="lib-zoom-pct">100%</span>
+        <div class="lib-zoom-wrap" title="Thumbnail size (10% – 100%) · Ctrl/Cmd + Wheel">
+          <input type="range" id="zoom-slider" class="zoom-slider dev-range" min="10" max="100" step="1" value="50" list="lib-zoom-ticks">
+          <datalist id="lib-zoom-ticks"><option value="10"><option value="25"><option value="50"><option value="75"><option value="100"></datalist>
+          <span class="lib-zoom-pct" id="lib-zoom-pct">50%</span>
+          <button class="tbtn active" id="btn-thumb-fit" title="Fill full tile (edge-to-edge) / Fit whole image" style="font-size:10.5px;padding:0 6px;height:25px;">Fill</button>
         </div>
         <div class="lang-switcher" id="lang-switcher" title="Interface Language: English / Italiano">
           <button class="lang-btn active" data-lang="en" title="English (Default)">EN</button>
@@ -337,6 +338,7 @@
           <button class="dev-tbtn" id="dev-btn-before" title="Toggle Original Before / After (\)">Before</button>
           <button class="dev-tbtn" id="dev-btn-split" title="Split-screen Before / After comparison (Y)">Split</button>
           <button class="dev-tbtn active" id="dev-btn-compare" title="Side-by-side comparison of all selected images (G for Library)">⊞ Compare</button>
+          <button class="dev-tbtn" id="dev-btn-new-vc" title="Create Virtual Copy cloning current edits (Cmd/Ctrl+')">⧉ +VC</button>
           <button class="dev-tbtn" id="dev-btn-warn" title="Highlight / Shadow Clipping Warning (O)">Clip</button>
           <button class="dev-tbtn" id="dev-btn-focus" title="Highlight in-focus area (F)">Focus</button>
           <button class="dev-tbtn" id="dev-btn-crop-mode" title="Interactive Crop tool with px/cm readout (C)">✂ Crop</button>
@@ -367,6 +369,14 @@
             <span class="dev-split-tag right">After</span>
           </div>
           <div class="dev-loading-badge" id="dev-loading-badge" style="display:none;">Decoding RAW / image…</div>
+          <div class="dev-ai-step-hud" id="dev-ai-step-hud" style="display:none;">
+            <span class="dev-ai-step-lbl" id="dev-ai-step-lbl">⬚ AI Find Object</span>
+            <div class="dev-ai-step-btns">
+              <button type="button" class="dev-mini-btn" data-hud-aiop="add" title="Add object parts to active mask (+)">+ Add</button>
+              <button type="button" class="dev-mini-btn" data-hud-aiop="sub" title="Subtract object parts from active mask (−)">− Sub</button>
+              <button type="button" class="dev-mini-btn active" id="dev-ai-step-done" title="Finish AI Find Object (Esc)">✓ Done</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -471,19 +481,25 @@
               <div class="dev-select-row" style="margin-bottom:2px;">
                 <label style="font-size:10px;">Subject Engine</label>
                 <select id="dev-ai-engine-sel" class="sel-sm" style="max-width:166px;font-size:10px;padding:1px 4px;">
-                  <option value="birefnet">BiRefNet FP32 (1024px · Max)</option>
+                  <option value="birefnet">BiRefNet FP32 (2048px · Max)</option>
                   <option value="auto">Auto (Neural Engine + BiRefNet)</option>
                 </select>
               </div>
               <div class="dev-ai-mask-grid">
-                <button class="dev-ai-btn" data-aimask="subject" title="Automatically isolate main subject at 1024px">✨ Subject</button>
-                <button class="dev-ai-btn" data-aimask="background" title="Automatically isolate background at 1024px">◻ Background</button>
+                <button class="dev-ai-btn" data-aimask="subject" title="Automatically isolate main subject at 2048px">✨ Subject</button>
+                <button class="dev-ai-btn" data-aimask="background" title="Automatically isolate background at 2048px">◻ Background</button>
                 <button class="dev-ai-btn" data-aimask="sky" title="Automatically isolate sky (SkySeg neural model)">☁ Sky</button>
                 <button class="dev-ai-btn" data-aimask="person" title="Isolate people &amp; portraits">👤 Person</button>
                 <button class="dev-ai-btn" data-aimask="face" title="Isolate faces &amp; portrait skin">☺ Face</button>
-                <button class="dev-ai-btn" id="dev-ai-click-btn" title="Click a point on any object to isolate it with SAM">◎ Point</button>
+                <button class="dev-ai-btn" id="dev-ai-click-btn" title="Click on parts of an object to isolate or add/subtract step-by-step with SAM">◎ Point</button>
               </div>
-              <button class="dev-ai-btn dev-ai-box-btn" id="dev-ai-box-btn" title="Drag a box around an object on the photo: SAM precisely isolates only that object">⬚ AI Find Object (Drag Box)</button>
+              <button class="dev-ai-btn dev-ai-box-btn" id="dev-ai-box-btn" title="Drag a box (or click) around parts of an object: switch to + Add / − Sub (or hold Shift / Alt) to build complex multi-part masks step-by-step">⬚ AI Find Object (Drag Box)</button>
+              <div class="dev-ai-op-bar" id="dev-ai-op-bar" title="Combine mode for AI Find Object, Point &amp; AI Masks (Shift = +Add · Alt = −Subtract)">
+                <button type="button" class="dev-ai-op-btn active" data-aiop="new" title="Create a new AI mask layer">New</button>
+                <button type="button" class="dev-ai-op-btn" data-aiop="add" title="Add multiple parts step-by-step onto the active mask layer (+)">+ Add</button>
+                <button type="button" class="dev-ai-op-btn" data-aiop="sub" title="Subtract detected parts from the active mask layer (−)">− Sub</button>
+                <button type="button" class="dev-ai-op-btn" data-aiop="int" title="Intersect with the active mask layer (∩)">∩ Int</button>
+              </div>
               <div class="dev-cpick-row" style="justify-content:space-between;margin-top:3px;gap:6px;">
                 <label class="tiny-check" title="Automatically apply Trimap RGB Auto-Refine on edges when creating Subject, Background or Person masks">
                   <input type="checkbox" id="dev-ai-autorefine" checked> <strong>Auto-Refine AI</strong>
@@ -1689,6 +1705,9 @@
     <button class="ctx-item" data-cact="paste" id="ctx-paste-btn" disabled>📋 Paste</button>
     <div class="ctx-sep" id="ctx-sep-clip"></div>
     <button class="ctx-item" data-cact="develop" id="ctx-develop-btn">✨ Open in Develop</button>
+    <button class="ctx-item" data-cact="vc-clone" id="ctx-vc-clone-btn">⧉ Create Virtual Copy (Clone Edits)</button>
+    <button class="ctx-item" data-cact="vc-blank" id="ctx-vc-blank-btn">📄 Create Blank Virtual Copy</button>
+    <button class="ctx-item" data-cact="vc-delete" id="ctx-vc-del-btn" style="display:none;color:#F87171;">🗑 Delete Virtual Copy</button>
     <button class="ctx-item" data-cact="edit-with" id="ctx-edit-with-btn">✎ Edit With…</button>
     <div class="ctx-subwrap" id="ctx-previews-wrap">
       <button class="ctx-item ctx-has-sub" type="button" id="ctx-previews-btn">🖼 Build / Rebuild Previews <span>▸</span></button>
@@ -2081,6 +2100,10 @@
 
   <!-- ==================== CONTEXT MENU SVILUPPO (TASTO DESTRO) ==================== -->
   <div class="ctx-menu" id="dev-ctx-menu" style="display:none;">
+    <button class="ctx-item" data-dact="vc-clone" id="dctx-vc-clone">⧉ Create Virtual Copy (Clone Edits)</button>
+    <button class="ctx-item" data-dact="vc-blank" id="dctx-vc-blank">📄 Create Blank Virtual Copy</button>
+    <button class="ctx-item" data-dact="vc-delete" id="dctx-vc-del" style="display:none;color:#F87171;">🗑 Delete Virtual Copy</button>
+    <div class="ctx-sep"></div>
     <button class="ctx-item" data-dact="edit-with" id="dctx-edit-with">✎ Edit With…</button>
     <div class="ctx-subwrap" id="dctx-previews-wrap">
       <button class="ctx-item ctx-has-sub" type="button" id="dctx-previews-btn">🖼 Build / Rebuild Previews <span>▸</span></button>

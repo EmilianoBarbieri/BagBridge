@@ -12,6 +12,7 @@
 @property (copy, nonatomic) NSString *serverURL;
 @property (assign, nonatomic) BOOL loaded;
 @property (assign, nonatomic) BOOL usingBundledPython;
+@property (assign, nonatomic) NSInteger loadRetryCount;
 @end
 
 @implementation AppDelegate
@@ -338,6 +339,7 @@
     self.webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     self.webView.UIDelegate = self;
     self.webView.navigationDelegate = self;
+    self.webView.allowsMagnification = NO;
     [self.webView setValue:@NO forKey:@"drawsBackground"];
 
     // Minimal Full-Black OLED splash while bundled Python boots (~150ms)
@@ -355,6 +357,30 @@
     [NSApp activateIgnoringOtherApps:YES];
 
     [self startPythonServer];
+}
+
+// Auto-retry if 127.0.0.1 backend is still warming up on cold launch
+- (void)webView:(WKWebView *)webView
+didFailProvisionalNavigation:(WKNavigation *)navigation
+      withError:(NSError *)error {
+    if (self.serverURL.length > 0 && self.serverTask.isRunning && self.loadRetryCount < 16) {
+        self.loadRetryCount += 1;
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf.serverURL.length) return;
+            NSURL *url = [NSURL URLWithString:strongSelf.serverURL];
+            if (url) {
+                [strongSelf.webView loadRequest:[NSURLRequest requestWithURL:url]];
+            }
+        });
+    }
+}
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    if (self.serverURL.length > 0) {
+        self.loadRetryCount = 0;
+    }
 }
 
 // Open window.open() links in default macOS browser

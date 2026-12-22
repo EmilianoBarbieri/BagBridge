@@ -355,6 +355,7 @@
     selectedPaths: new Set(),
     selectionAnchor: "",
     compareMode: true,
+    compareTileScale: 1.0,
     compareCache: new Map(), // path -> { sig, url }
     compareRenderSeq: 0,
     reloadNonce: 0,
@@ -395,6 +396,8 @@
     aiClickMode: false,
     aiBoxMode: false,
     aiBoxDrag: null,
+    aiMaskOp: "new", // "new" | "add" | "sub" | "int"
+    aiStepCount: 0,
     aiBusy: false,
     aiStatus: null,
     ortBirefSession: null,
@@ -1984,12 +1987,24 @@
   }
 
   function computeCompareLayout(count, availW, availH) {
-    const gap = 10, pad = 20;
+    const gap = 12, pad = 24;
     const w = Math.max(240, availW - pad);
     const h = Math.max(200, availH - pad);
-    const minTileW = 190, minTileH = 155;
+    const sc = Math.max(0.55, Math.min(2.2, Number(dev.compareTileScale || 1.0)));
+    const minTileW = Math.round(190 * sc);
+    const minTileH = Math.round(155 * sc);
     const maxCols = Math.max(1, Math.floor((w + gap) / (minTileW + gap)));
     const maxRows = Math.max(1, Math.floor((h + gap) / (minTileH + gap)));
+
+    // Quando l'utente ingrandisce le miniature in confronto con Ctrl/Cmd+rotella (sc > 1.05),
+    // consenti lo scroll verticale così tutte le immagini selezionate restano visibili e ben grandi!
+    if (sc > 1.05) {
+      const cols = Math.max(1, Math.min(count, maxCols));
+      const rows = Math.max(1, Math.ceil(count / cols));
+      const tileH = Math.max(minTileH, Math.round(((w - gap * (cols - 1)) / cols) * 0.72));
+      return { cols, rows, maxFit: count, shown: count, scrollMode: true, tileH };
+    }
+
     const maxFit = Math.max(2, maxCols * maxRows);
     const shown = Math.min(count, maxFit);
 
@@ -2005,7 +2020,7 @@
       if (fitArea > bestScore) { bestScore = fitArea; bestCols = c; }
     }
     const rows = Math.max(1, Math.ceil(shown / bestCols));
-    return { cols: bestCols, rows, maxFit, shown };
+    return { cols: bestCols, rows, maxFit, shown, scrollMode: false, tileH: 0 };
   }
 
   let _cmpOffCanvas = null;
@@ -2076,7 +2091,15 @@
     }
 
     grid.style.gridTemplateColumns = `repeat(${layout.cols}, minmax(0, 1fr))`;
-    grid.style.gridTemplateRows = `repeat(${layout.rows}, minmax(0, 1fr))`;
+    if (layout.scrollMode) {
+      grid.style.gridTemplateRows = "none";
+      grid.style.gridAutoRows = `${layout.tileH}px`;
+      grid.style.alignContent = "start";
+    } else {
+      grid.style.gridTemplateRows = `repeat(${layout.rows}, minmax(0, 1fr))`;
+      grid.style.gridAutoRows = "";
+      grid.style.alignContent = "";
+    }
     grid.style.display = "grid";
     if (stage) stage.style.display = "none";
     grid.innerHTML = "";
@@ -2112,6 +2135,7 @@
       bar.innerHTML = `
         <span class="dev-cmp-title" title="${name}">${name}</span>
         <div class="dev-cmp-actions">
+          ${it?.isVirtualCopy ? `<span class="dev-cmp-vc-badge">VC ${it.vcId || "1"}</span>` : ""}
           ${isAct ? `<span class="dev-cmp-badge">ATTIVA</span>` : ""}
           ${it?.hasDevelop ? `<span class="dev-cmp-badge">DEV</span>` : ""}
           <button class="dev-cmp-rm" title="Rimuovi dal confronto">✕</button>
@@ -3485,23 +3509,126 @@
     return outC;
   }
 
-  async function applyMaskCanvasToNewAiLayer(maskSourceCanvas, label, engineTag) {
+  function combineMaskCanvases(dstCanvas, srcCanvas, op = "add") {
+    const dg = dstCanvas.getContext("2d", { willReadFrequently: true });
+    const sg = srcCanvas.getContext("2d", { willReadFrequently: true });
+    const dImg = dg.getImageData(0, 0, MASK_RES, MASK_RES);
+    const sImg = sg.getImageData(0, 0, MASK_RES, MASK_RES);
+    const d = dImg.data, s = sImg.data;
+    if (op === "add") {
+      for (let i = 0; i < d.length; i += 4) {
+        const v = d[i] > s[i] ? d[i] : s[i];
+        d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
+      }
+    } else if (op === "sub") {
+      for (let i = 0; i < d.length; i += 4) {
+        const v = Math.max(0, Math.round(d[i] * (1 - s[i] / 255)));
+        d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
+      }
+    } else if (op === "int") {
+      for (let i = 0; i < d.length; i += 4) {
+        const v = d[i] < s[i] ? d[i] : s[i];
+        d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
+      }
+    } else {
+      for (let i = 0; i < d.length; i += 4) {
+        const v = s[i];
+        d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
+      }
+    }
+    dg.putImageData(dImg, 0, 0);
+  }
+
+  function setAiMaskOp(op) {
+    const valid = ["new", "add", "sub", "int"].includes(op) ? op : "new";
+    dev.aiMaskOp = valid;
+    $$("#dev-ai-op-bar .dev-ai-op-btn").forEach((b) => b.classList.toggle("active", b.dataset.aiop === valid));
+    $$("#dev-ai-step-hud [data-hud-aiop]").forEach((b) => b.classList.toggle("active", b.dataset.hudAiop === valid));
+    updateAiStepHud();
+  }
+
+  function updateAiStepHud() {
+    const hud = $("#dev-ai-step-hud");
+    if (!hud) return;
+    const on = Boolean(dev.aiBoxMode || dev.aiClickMode);
+    hud.style.display = on ? "flex" : "none";
+    if (!on) return;
+    const lbl = $("#dev-ai-step-lbl");
+    const toolName = dev.aiBoxMode ? "⬚ AI Find Object" : "◎ AI Point";
+    const opMap = { new: "New Layer", add: "+ ADD parts", sub: "− SUBTRACT parts", int: "∩ INTERSECT" };
+    const stepStr = dev.aiStepCount > 0 ? ` · Step ${dev.aiStepCount}` : "";
+    if (lbl) lbl.textContent = `${toolName} · ${opMap[dev.aiMaskOp] || "New"}${stepStr} (Shift=+Add · Alt=−Sub · Esc=Done)`;
+    $$("#dev-ai-step-hud [data-hud-aiop]").forEach((b) => b.classList.toggle("active", b.dataset.hudAiop === dev.aiMaskOp));
+  }
+
+  function exitAiInteractiveModes(resetOp = false) {
+    dev.aiBoxMode = false;
+    dev.aiClickMode = false;
+    dev.aiBoxDrag = null;
+    dev.aiStepCount = 0;
+    $("#dev-ai-box-btn")?.classList.remove("active");
+    $("#dev-ai-click-btn")?.classList.remove("active");
+    if ($("#dev-gl-canvas")) $("#dev-gl-canvas").style.cursor = "";
+    if (resetOp) setAiMaskOp("new");
+    else updateAiStepHud();
+    drawHudOverlay();
+  }
+
+  async function applyMaskCanvasToNewAiLayer(maskSourceCanvas, label, engineTag, opOverride = null, rawPreRefineCanvas = null) {
+    const effOp = opOverride || dev.aiMaskOp || "new";
+    const canCombine = effOp !== "new" && Boolean(dev.activeLayerId) && Boolean(getActiveLayer());
+
+    if (canCombine) {
+      const lyr = getActiveLayer();
+      const mc = ensureLayerMaskCanvas(lyr.id);
+      combineMaskCanvases(mc, maskSourceCanvas, effOp);
+      // Aggiorna anche lo snapshot pre-refine non distruttivo
+      if (rawPreRefineCanvas) {
+        if (dev.refineBaseSnapshot && dev.refineBaseSnapshot.layerId === lyr.id && dev.refineBaseSnapshot.canvas) {
+          combineMaskCanvases(dev.refineBaseSnapshot.canvas, rawPreRefineCanvas, effOp);
+        } else {
+          const snap = document.createElement("canvas");
+          snap.width = MASK_RES; snap.height = MASK_RES;
+          snap.getContext("2d").drawImage(mc, 0, 0, MASK_RES, MASK_RES);
+          dev.refineBaseSnapshot = { layerId: lyr.id, canvas: snap };
+        }
+      } else {
+        dev.refineBaseSnapshot = null;
+      }
+      dev.aiStepCount = (dev.aiStepCount || 1) + 1;
+      dev.showMaskOverlay = true;
+      $("#dev-btn-mask-ov")?.classList.add("active");
+      renderLayersPanel();
+      scheduleRender(true);
+      saveLayerMaskToDisk(lyr.id);
+      const opTag = effOp === "add" ? "+ Aggiunto" : (effOp === "sub" ? "− Sottratto" : "∩ Intersecato");
+      pushHistory(`Maschera AI (${opTag} #${dev.aiStepCount}): ${label}`);
+      updateAiStepHud();
+      window.BagBridgeAPI?.showToast?.(`${opTag} su «${lyr.name}» (${engineTag}) · Continua a selezionare altre parti o premi Esc`, 2800);
+      return;
+    }
+
     dev.refineBaseSnapshot = null;
     const lyr = addLayer("adjust", label, false);
     const mc = ensureLayerMaskCanvas(lyr.id);
     const g = mc.getContext("2d");
     g.clearRect(0, 0, MASK_RES, MASK_RES);
     g.drawImage(maskSourceCanvas, 0, 0, MASK_RES, MASK_RES);
+    if (rawPreRefineCanvas) {
+      dev.refineBaseSnapshot = { layerId: lyr.id, canvas: rawPreRefineCanvas };
+    }
+    dev.aiStepCount = 1;
     dev.showMaskOverlay = true;
     $("#dev-btn-mask-ov")?.classList.add("active");
     renderLayersPanel();
     scheduleRender(true);
     saveLayerMaskToDisk(lyr.id);
     pushHistory(`Maschera AI: ${label}`);
-    window.BagBridgeAPI?.showToast?.(`${label} creata (${engineTag}) · Premi M per nascondere l'overlay rosso`, 3200);
+    updateAiStepHud();
+    window.BagBridgeAPI?.showToast?.(`${label} creata (${engineTag}) · Premi M per l'overlay · Trascina altre parti per aggiungere`, 3200);
   }
 
-  async function runAiMaskAction(mode, nx = 0.5, ny = 0.5, boxRect = null) {
+  async function runAiMaskAction(mode, nx = 0.5, ny = 0.5, boxRect = null, opOverride = null) {
     if (!dev.currentPath || !dev.baseCanvas) {
       window.BagBridgeAPI?.showToast?.("Apri prima un'immagine in Sviluppo");
       return;
@@ -3546,7 +3673,7 @@
 
         let rawPreRefine = null;
         let refinedTag = "";
-        // Su Cielo neurale (320->1024) rifinisce automaticamente i contorni RGB di alberi/edifici
+        // Su Cielo neurale rifinisce automaticamente i contorni RGB di alberi/edifici
         if (mode === "sky") {
           applyColorGuidedRefine(mc, mc, dev.baseCanvas, { radius: 8, contrast: 72, shift: 0, feather: 0 });
         } else if (dev.aiAutoRefine && (mode === "subject" || mode === "background" || mode === "person" || mode === "box" || mode === "click")) {
@@ -3565,28 +3692,25 @@
           "apple-vision-person": "Apple Vision Persona 2048px",
           "apple-vision-face": "Apple Vision Volto 2048px",
         };
-        await applyMaskCanvasToNewAiLayer(mc, lbl, (engNames[res.engine] || res.engine || "AI Nativa 64-bit") + refinedTag);
-        if (rawPreRefine && dev.activeLayerId) {
-          dev.refineBaseSnapshot = { layerId: dev.activeLayerId, canvas: rawPreRefine };
-        }
+        await applyMaskCanvasToNewAiLayer(mc, lbl, (engNames[res.engine] || res.engine || "AI Nativa 64-bit") + refinedTag, opOverride, rawPreRefine);
         return;
       }
 
       // Fallback locale se su Windows non è ancora installato onnxruntime Python
       if (mode === "sky") {
         const skyC = runSkyMaskCanvas(dev.baseCanvas);
-        await applyMaskCanvasToNewAiLayer(skyC, lbl, "Sky Edge-Aware");
+        await applyMaskCanvasToNewAiLayer(skyC, lbl, "Sky Edge-Aware", opOverride);
         return;
       }
       if (mode === "box" && boxRect) {
         const cx = (boxRect.x0 + boxRect.x1) * 0.5, cy = (boxRect.y0 + boxRect.y1) * 0.5;
         const fbC = runClickFallbackMaskCanvas(dev.baseCanvas, cx, cy);
-        await applyMaskCanvasToNewAiLayer(fbC, lbl, "Edge-Aware Select");
+        await applyMaskCanvasToNewAiLayer(fbC, lbl, "Edge-Aware Select", opOverride);
         return;
       }
       if (mode === "click") {
         const clickC = runClickFallbackMaskCanvas(dev.baseCanvas, nx, ny);
-        await applyMaskCanvasToNewAiLayer(clickC, lbl, "Edge-Aware Select");
+        await applyMaskCanvasToNewAiLayer(clickC, lbl, "Edge-Aware Select", opOverride);
         return;
       }
 
@@ -6188,8 +6312,8 @@
         + (it.path === dev.currentPath ? " active" : "")
         + (dev.selectedPaths.has(it.path) ? " selected" : "");
       el.dataset.path = it.path;
-      const src = thumbFn ? thumbFn(it.path, 220, it.mtimeNs || "", it.devMtime || "") : "";
-      el.innerHTML = `<img loading="lazy" src="${src}" alt=""><div class="dev-fs-name" title="${it.name}">${it.name}</div><span class="dev-fs-chk" title="Selezionata">✓</span>${it.hasDevelop ? `<span class="dev-fs-devdot" title="Sviluppato"></span>` : ""}`;
+      const src = thumbFn ? thumbFn(it.path, 320, it.mtimeNs || "", it.devMtime || "") : "";
+      el.innerHTML = `<img loading="lazy" src="${src}" alt=""><div class="dev-fs-name" title="${it.name}">${it.name}</div><span class="dev-fs-chk" title="Selezionata">✓</span>${it.isVirtualCopy ? `<span class="dev-fs-vc-badge" title="Copia Virtuale">VC ${it.vcId || "1"}</span>` : ""}${it.hasDevelop ? `<span class="dev-fs-devdot" title="Sviluppato"></span>` : ""}`;
       el.onclick = (ev) => {
         const mod = ev.metaKey || ev.ctrlKey;
         if (ev.shiftKey && dev.selectionAnchor) {
@@ -7794,17 +7918,31 @@
       }
     });
 
-    // Maschere AI Offline (Soggetto, Sfondo, Cielo, Persona, Volto, Clicca Oggetto, Trova Oggetto Riquadro)
+    // Maschere AI Offline (Soggetto, Sfondo, Cielo, Persona, Volto, Clicca Oggetto, Trova Oggetto Riquadro + Multi-Step Add/Sub)
+    $$("#dev-ai-op-bar .dev-ai-op-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setAiMaskOp(btn.dataset.aiop || "new");
+      });
+    });
+    $$("#dev-ai-step-hud [data-hud-aiop]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setAiMaskOp(btn.dataset.hudAiop || "add");
+      });
+    });
+    $("#dev-ai-step-done")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      exitAiInteractiveModes(true);
+    });
     $$("[data-aimask]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        dev.aiClickMode = false; dev.aiBoxMode = false;
-        $("#dev-ai-click-btn")?.classList.remove("active");
-        $("#dev-ai-box-btn")?.classList.remove("active");
+        exitAiInteractiveModes(false);
         runAiMaskAction(btn.dataset.aimask);
       });
     });
     $("#dev-ai-click-btn")?.addEventListener("click", () => {
-      dev.aiClickMode = !dev.aiClickMode;
+      const nextOn = !dev.aiClickMode;
+      dev.aiClickMode = nextOn;
       dev.aiBoxMode = false;
       $("#dev-ai-box-btn")?.classList.remove("active");
       if (dev.aiClickMode) {
@@ -7812,15 +7950,20 @@
         $("#dev-wb-picker")?.classList.remove("active");
         $("#dev-ce-picker")?.classList.remove("active");
         setMaskTool("none");
+        if (dev.penMode) setPenMode(false);
         dev.retouchTool = "off";
         $$("[data-rtool]").forEach((b) => b.classList.toggle("active", b.dataset.rtool === "off"));
-        window.BagBridgeAPI?.showToast?.("Clicca un oggetto sulla foto per isolarlo con Meta SAM", 2800);
+        window.BagBridgeAPI?.showToast?.("Clicca le parti dell'oggetto una dopo l'altra (+ Aggiungi / Alt = Sottrai · Esc = Fine)", 3000);
+      } else {
+        dev.aiStepCount = 0;
       }
       $("#dev-ai-click-btn")?.classList.toggle("active", dev.aiClickMode);
       if ($("#dev-gl-canvas")) $("#dev-gl-canvas").style.cursor = dev.aiClickMode ? "crosshair" : "";
+      updateAiStepHud();
     });
     $("#dev-ai-box-btn")?.addEventListener("click", () => {
-      dev.aiBoxMode = !dev.aiBoxMode;
+      const nextOn = !dev.aiBoxMode;
+      dev.aiBoxMode = nextOn;
       dev.aiClickMode = false;
       $("#dev-ai-click-btn")?.classList.remove("active");
       if (dev.aiBoxMode) {
@@ -7828,12 +7971,16 @@
         $("#dev-wb-picker")?.classList.remove("active");
         $("#dev-ce-picker")?.classList.remove("active");
         setMaskTool("none");
+        if (dev.penMode) setPenMode(false);
         dev.retouchTool = "off";
         $$("[data-rtool]").forEach((b) => b.classList.toggle("active", b.dataset.rtool === "off"));
-        window.BagBridgeAPI?.showToast?.("Trascina un riquadro attorno all'oggetto da isolare con Meta SAM", 3000);
+        window.BagBridgeAPI?.showToast?.("AI Find Object multi-step: trascina riquadri (o clicca) sulle singole parti per costruire una maschera complessa (Alt = Sottrai · Esc = Fine)", 3600);
+      } else {
+        dev.aiStepCount = 0;
       }
       $("#dev-ai-box-btn")?.classList.toggle("active", dev.aiBoxMode);
       if ($("#dev-gl-canvas")) $("#dev-gl-canvas").style.cursor = dev.aiBoxMode ? "crosshair" : "";
+      updateAiStepHud();
     });
 
     // Toggle Auto-Refine automatico su Soggetto/Sfondo/Persona + Tasto comando 1-clic "✦ Auto-Refine Maschera"
@@ -9527,25 +9674,32 @@
         return;
       }
 
-      // 2. Trova Oggetto AI (Trascina riquadro di selezione → Meta SAM ViT-B Box Prompt!)
+      // 2. Trova Oggetto AI Multi-Step (Trascina riquadro o clicca parti → Meta SAM ViT-B Box/Point Prompt!)
       if (dev.aiBoxMode && dev.baseCanvas) {
+        if (e.target.closest("#dev-ai-step-hud")) return;
         e.preventDefault();
         const sr = stageEl.getBoundingClientRect();
         dev.aiBoxDrag = {
           x0: pt.nx, y0: pt.ny, x1: pt.nx, y1: pt.ny,
           sx: e.clientX - sr.left, sy: e.clientY - sr.top,
           ex: e.clientX - sr.left, ey: e.clientY - sr.top,
+          shiftAdd: Boolean(e.shiftKey),
+          altSub: Boolean(e.altKey),
         };
         drawHudOverlay();
         return;
       }
 
-      // 2a. Selezione Oggetto AI al clic
+      // 2a. Selezione Oggetto AI al clic (Multi-Step: rimane attiva e passa in + Add per costruire maschere a step!)
       if (dev.aiClickMode && dev.baseCanvas) {
-        dev.aiClickMode = false;
-        $("#dev-ai-click-btn")?.classList.remove("active");
-        $("#dev-gl-canvas").style.cursor = "";
-        runAiMaskAction("click", pt.nx, pt.ny);
+        if (e.target.closest("#dev-ai-step-hud")) return;
+        e.preventDefault();
+        const opOv = e.altKey ? "sub" : (e.shiftKey ? "add" : dev.aiMaskOp);
+        runAiMaskAction("click", pt.nx, pt.ny, null, opOv).then(() => {
+          if (dev.aiClickMode && dev.aiMaskOp === "new" && dev.activeLayerId) {
+            setAiMaskOp("add");
+          }
+        });
         return;
       }
 
@@ -9971,16 +10125,18 @@
       if (dev.aiBoxDrag) {
         const box = dev.aiBoxDrag;
         dev.aiBoxDrag = null;
-        dev.aiBoxMode = false;
-        $("#dev-ai-box-btn")?.classList.remove("active");
-        if ($("#dev-gl-canvas")) $("#dev-gl-canvas").style.cursor = "";
         drawHudOverlay();
         const bw = Math.abs(box.x1 - box.x0), bh = Math.abs(box.y1 - box.y0);
-        if (bw < 0.015 && bh < 0.015) {
-          runAiMaskAction("click", box.x0, box.y0);
-        } else {
-          runAiMaskAction("box", 0.5, 0.5, { x0: box.x0, y0: box.y0, x1: box.x1, y1: box.y1 });
-        }
+        const opOv = box.altSub ? "sub" : (box.shiftAdd ? "add" : dev.aiMaskOp);
+        const prom = (bw < 0.015 && bh < 0.015)
+          ? runAiMaskAction("click", box.x0, box.y0, null, opOv)
+          : runAiMaskAction("box", 0.5, 0.5, { x0: box.x0, y0: box.y0, x1: box.x1, y1: box.y1 }, opOv);
+        // Rimani in modalità Find Object e passa automaticamente a "+ Add" dopo il 1° step così l'utente può aggiungere parti multiple!
+        prom.then(() => {
+          if (dev.aiBoxMode && dev.aiMaskOp === "new" && dev.activeLayerId) {
+            setAiMaskOp("add");
+          }
+        });
       }
       if (paintingMask && dev.activeLayerId) {
         paintingMask = false;
@@ -10502,7 +10658,11 @@
       const act = e.target.closest("[data-dact]")?.dataset.dact;
       hideDevCtxMenu();
       if (!p || !act) return;
-      if (act === "edit-with") {
+      if (act === "vc-clone" || act === "vc-blank") {
+        await createDevelopVirtualCopies(selList, act === "vc-clone");
+      } else if (act === "vc-delete") {
+        await deleteDevelopVirtualCopies(selList);
+      } else if (act === "edit-with") {
         openEditWithModal(selList);
       } else if (act === "copy") {
         $("#dev-btn-copy")?.click();
@@ -10895,12 +11055,19 @@
           } else {
             const zSl = $("#zoom-slider");
             if (zSl) {
-              const cur = Number(zSl.value || 200);
-              const nxt = isZero ? 200 : Math.max(120, Math.min(340, cur + (isPlus ? 20 : -20)));
+              const cur = Number(zSl.value || 50);
+              const nxt = isZero ? 50 : Math.max(10, Math.min(100, cur + (isPlus ? 8 : -8)));
               zSl.value = String(nxt);
               zSl.dispatchEvent(new Event("input", { bubbles: true }));
             }
           }
+          return;
+        }
+        // Cmd/Ctrl + ' in Sviluppo: crea Copia Virtuale dello scatto attivo (o selezionati)
+        if (e.key === "'" && dev.workspace === "develop" && dev.currentPath) {
+          e.preventDefault();
+          const targets = dev.selectedPaths.size > 0 ? Array.from(dev.selectedPaths) : [dev.currentPath];
+          createDevelopVirtualCopies(targets, true);
           return;
         }
       }
@@ -10948,6 +11115,7 @@
       if (!mod && !e.altKey) {
         if (e.key === "Escape") {
           hideBrushContextMenu(); hideDevCtxMenu();
+          if (dev.aiBoxMode || dev.aiClickMode) exitAiInteractiveModes(true);
           if (dev.geoGuideMode) setGeoGuideMode(false);
           if (dev.zoomToolMode) setZoomToolMode(false);
           if (dev.penMode) setPenMode(false);
@@ -12366,10 +12534,101 @@
     };
   }
 
+  async function createDevelopVirtualCopies(paths, cloneEdits = true) {
+    const clean = (paths || []).filter(Boolean);
+    if (!clean.length) return;
+    // Salva eventuali modifiche non ancora scritte sullo scatto attivo prima di clonare!
+    if (dev.currentPath && clean.includes(dev.currentPath)) {
+      try {
+        await fetch("/api/develop/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: dev.currentPath, settings: dev.settings }),
+        });
+      } catch (_) {}
+    }
+    const r = await fetch("/api/virtual-copy/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: clean, cloneEdits }),
+    }).then((x) => x.json());
+    if (r.ok && Array.isArray(r.created) && r.created.length) {
+      await window.BagBridgeAPI?.refreshFolder?.();
+      const newPaths = r.created.map((c) => c.path);
+      if (newPaths.length === 1 && dev.currentPath) {
+        // Aggiunge la nuova copia virtuale alla selezione o la apre subito per lavorare sulla variante!
+        dev.selectedPaths.clear();
+        dev.selectedPaths.add(newPaths[0]);
+        dev.selectionAnchor = newPaths[0];
+        renderFilmstrip();
+        await loadDevelopImage(newPaths[0], true);
+      } else {
+        dev.selectedPaths.clear();
+        newPaths.forEach((p) => dev.selectedPaths.add(p));
+        dev.selectionAnchor = newPaths[0];
+        renderFilmstrip();
+        await loadDevelopImage(newPaths[0], true);
+      }
+      window.BagBridgeAPI?.showToast?.(
+        cloneEdits
+          ? (newPaths.length > 1 ? `Create ${newPaths.length} Copie Virtuali (modifiche clonate)` : `Copia Virtuale creata (${r.created[0].vcLabel})`)
+          : (newPaths.length > 1 ? `Create ${newPaths.length} Copie Virtuali pulite` : `Copia Virtuale pulita creata (${r.created[0].vcLabel})`),
+        2800
+      );
+    } else {
+      window.BagBridgeAPI?.showToast?.(r.errors?.[0] || r.error || "Errore creazione Copia Virtuale", 2800);
+    }
+  }
+
+  async function deleteDevelopVirtualCopies(paths) {
+    const vcs = (paths || []).filter((p) => /::vc[A-Za-z0-9_-]+$/.test(String(p || "")));
+    if (!vcs.length) return;
+    const msg = vcs.length > 1
+      ? `Eliminare ${vcs.length} Copie Virtuali? (I file RAW/foto originali su disco NON saranno toccati.)`
+      : "Eliminare questa Copia Virtuale? (Il file originale su disco NON sarà toccato.)";
+    if (!window.confirm(msg)) return;
+    const r = await fetch("/api/virtual-copy/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: vcs }),
+    }).then((x) => x.json());
+    if (r.ok) {
+      vcs.forEach((p) => { dev.selectedPaths.delete(p); dev.compareCache.delete(p); });
+      await window.BagBridgeAPI?.refreshFolder?.();
+      renderFilmstrip();
+      const remaining = Array.from(dev.selectedPaths);
+      const fallbackMaster = vcs[0].replace(/::vc[A-Za-z0-9_-]+$/, "");
+      const nextPath = remaining[0] || fallbackMaster || getDevelopableItems()[0]?.path || "";
+      if (nextPath) await loadDevelopImage(nextPath, remaining.length > 1);
+      window.BagBridgeAPI?.showToast?.(vcs.length > 1 ? `Eliminate ${vcs.length} Copie Virtuali` : "Copia Virtuale eliminata", 2400);
+    }
+  }
+
   function showDevelopContextMenu(x, y, targetPath) {
     const m = $("#dev-ctx-menu");
     if (!m) return;
     dev.devCtxTargetPath = targetPath || dev.currentPath;
+    const selList = (dev.selectedPaths.size > 0 && dev.selectedPaths.has(dev.devCtxTargetPath))
+      ? Array.from(dev.selectedPaths)
+      : (dev.devCtxTargetPath ? [dev.devCtxTargetPath] : []);
+    const vcCount = selList.filter((p) => /::vc[A-Za-z0-9_-]+$/.test(String(p || ""))).length;
+    const vcCloneBtn = $("#dctx-vc-clone");
+    if (vcCloneBtn) {
+      vcCloneBtn.textContent = selList.length > 1
+        ? `⧉ Crea Copie Virtuali (${selList.length} · Clona modifiche)`
+        : "⧉ Crea Copia Virtuale (Clona modifiche)";
+    }
+    const vcBlankBtn = $("#dctx-vc-blank");
+    if (vcBlankBtn) {
+      vcBlankBtn.textContent = selList.length > 1
+        ? `📄 Crea Copie Virtuali Pulite (${selList.length})`
+        : "📄 Crea Copia Virtuale Pulita (Originale)";
+    }
+    const vcDelBtn = $("#dctx-vc-del");
+    if (vcDelBtn) {
+      vcDelBtn.style.display = vcCount > 0 ? "block" : "none";
+      vcDelBtn.textContent = vcCount > 1 ? `🗑 Elimina ${vcCount} Copie Virtuali` : "🗑 Elimina Copia Virtuale";
+    }
     const pasteBtn = $("#dctx-paste");
     if (pasteBtn) {
       pasteBtn.disabled = !dev.clipboard || !dev.clipboard.groups?.length;
@@ -12586,6 +12845,41 @@
 
   window.BagBridgeDevelop = Object.assign(window.BagBridgeDevelop || {}, {
     openEditWithModal: (paths = []) => openEditWithModal(paths),
+    handleCtrlWheel: (e) => {
+      if (dev.workspace !== "develop") return;
+      const dir = e.deltaY < 0 ? 1 : -1;
+      const overBrowser = Boolean(e.target?.closest?.("#dev-browser-panel, #dev-filmstrip"));
+      const overCompare = isCompareGridActive() && Boolean(e.target?.closest?.("#dev-compare-grid, #dev-canvas-wrap"));
+
+      // 1. Se siamo in Confronto Multiplo (2+ foto selezionate affiancate): Ctrl/Cmd+rotella ingrandisce/riduce le miniature affiancate!
+      if (overCompare) {
+        const nextScale = Math.max(0.55, Math.min(2.2, Number((dev.compareTileScale || 1.0) + dir * 0.14)));
+        if (Math.abs(nextScale - dev.compareTileScale) > 0.001) {
+          dev.compareTileScale = nextScale;
+          renderCompareGrid();
+        }
+        return;
+      }
+
+      // 2. Se il cursore è sulla colonna miniature sinistra OPPURE ci sono selezioni multiple in Sviluppo:
+      //    Ctrl/Cmd+rotella ridimensiona la larghezza delle miniature della colonna sinistra!
+      if (overBrowser || dev.selectedPaths.size >= 2) {
+        const curW = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--dev-browser-w"), 10) || 196;
+        const nextW = Math.max(120, Math.min(340, curW + dir * 16));
+        document.documentElement.style.setProperty("--dev-browser-w", nextW + "px");
+        try { localStorage.setItem("bagbridge_dev_browser_w", String(nextW)); } catch (_) {}
+        if (isCompareGridActive()) renderCompareGrid();
+        return;
+      }
+
+      // 3. Singola foto su canvas Sviluppo: zooma la foto sul puntatore (MAI l'interfaccia!)
+      if (dev.imgW && e.target?.closest?.("#dev-canvas-stage")) {
+        const cur = dev.zoomFit ? getFitScale() : dev.zoomScale;
+        const clampedDy = Math.max(-140, Math.min(140, e.deltaY));
+        const speed = 0.00055 * (0.4 + dev.zoomSensitivity * 0.45);
+        setZoomAtPoint(cur * Math.exp(-clampedDy * speed), e.clientX, e.clientY);
+      }
+    },
     openWithSelection: (paths = []) => {
       if (!Array.isArray(paths) || !paths.length) return;
       dev.selectedPaths.clear();
@@ -12613,6 +12907,14 @@
     initColorWheels();
     initColorEditorWheelInteraction();
     bindDevelopEvents();
+    $("#dev-btn-new-vc")?.addEventListener("click", () => {
+      if (!dev.currentPath) {
+        window.BagBridgeAPI?.showToast?.("Seleziona prima uno scatto");
+        return;
+      }
+      const targets = dev.selectedPaths.size > 0 ? Array.from(dev.selectedPaths) : [dev.currentPath];
+      createDevelopVirtualCopies(targets, true);
+    });
     initWorkspaceManager();
     loadAiCapabilities();
     renderLayersPanel();

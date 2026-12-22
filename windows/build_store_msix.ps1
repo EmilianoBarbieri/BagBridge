@@ -8,15 +8,14 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-$Version     = "2.25.0"
-$MsixVersion = "2.25.0.0"
+$Version     = "2.26.0"
+$MsixVersion = "2.26.0.0"
 $StoreName   = "EmilianoBarbieri.BagBridge"
 $StorePub    = "CN=C6A6A43F-A3DB-4FEA-A8B4-955FEC459EAE"
 $StorePubDis = "Emiliano Barbieri"
 
 $SrcMsix = Join-Path $PSScriptRoot "BagBridge_Windows_11_v${Version}_x64.msix"
 $OutDir  = (Join-Path $PSScriptRoot "dist")
-if (-not (Test-Path $OutDir)) { $OutDir = $PSScriptRoot }
 $OutMsix = Join-Path $OutDir "BagBridge_v${MsixVersion}_MicrosoftStore_x64.msix"
 
 Write-Host "=== BagBridge v$MsixVersion — Creazione MSIX Ufficiale Microsoft Store ===" -ForegroundColor Cyan

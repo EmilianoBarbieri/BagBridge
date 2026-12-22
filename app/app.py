@@ -7,6 +7,7 @@ Browser visivo & catalogatore stile Adobe Bridge per immagini RAW/Raster, video,
 from __future__ import annotations
 
 import argparse
+import http.client
 import os
 import platform
 import shutil
@@ -24,6 +25,92 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from server import UI_DIR, start_server
+
+
+def _wait_http_health(port: int, timeout: float = 15.0) -> bool:
+    """Attende che 127.0.0.1:<port>/api/health risponda HTTP 200 prima di aprire Edge/Chrome/WebView."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        conn = None
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.5)
+            conn.request("GET", "/api/health")
+            resp = conn.getresponse()
+            resp.read()
+            if resp.status == 200:
+                return True
+        except Exception:
+            pass
+        finally:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        time.sleep(0.06)
+    return False
+
+
+def _prepare_browser_profile_dir() -> Path:
+    """Profilo dedicato con pulizia dei soli file di ripristino sessione (evita tab 127.0.0.1 scaduti ma preserva localStorage)."""
+    if platform.system() == "Windows":
+        base = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "BagBridge"
+        profile_dir = base / "browser_profile_v3"
+    else:
+        profile_dir = Path(tempfile.gettempdir()) / "bagbridge_window_profile_v3"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    default_sub = profile_dir / "Default"
+    if default_sub.is_dir():
+        for stale in ("Sessions", "Session Storage"):
+            sp = default_sub / stale
+            if sp.is_dir():
+                shutil.rmtree(sp, ignore_errors=True)
+        for fname in ("Current Session", "Current Tabs", "Last Session", "Last Tabs"):
+            try:
+                (default_sub / fname).unlink(missing_ok=True)
+            except OSError:
+                pass
+    return profile_dir
+
+
+def _keep_alive_until_ui_closes(state, fallback_url: str = "", open_fallback_if_silent: bool = False) -> None:
+    """
+    Watchdog anti '127.0.0.1 refused to connect' su Windows (Edge Startup Boost / Singleton Handoff):
+    se msedge.exe delega la finestra a un processo Edge esistente ed esce subito, mantiene vivo il server
+    finché la UI invia heartbeat (/api/heartbeat) e spegne in modo pulito alla chiusura della finestra.
+    """
+    start_t = time.monotonic()
+    opened_fallback = False
+    while True:
+        time.sleep(0.5)
+        now = time.monotonic()
+        last_ping = float(getattr(state, "last_client_ping", 0.0) or 0.0)
+        closing = bool(getattr(state, "client_closing", False))
+
+        if last_ping <= 0.0:
+            if open_fallback_if_silent and fallback_url and not opened_fallback and (now - start_t) > 8.0:
+                opened_fallback = True
+                try:
+                    webbrowser.open(fallback_url)
+                except Exception:
+                    pass
+            if (now - start_t) > 35.0:
+                return
+            continue
+
+        if closing:
+            # Breve grazia di 2.5s per distinguere un semplice reload (F5 / Cmd+R) dalla chiusura reale
+            close_t = now
+            while (time.monotonic() - close_t) < 2.5:
+                time.sleep(0.25)
+                if not getattr(state, "client_closing", False):
+                    break
+            if getattr(state, "client_closing", False):
+                return
+            continue
+
+        if (now - last_ping) > 35.0:
+            return
 
 
 def _apply_windows_taskbar_icon(title_substr: str, ico_path: Path) -> None:
@@ -144,6 +231,7 @@ def main() -> None:
         return
 
     server, state, port = start_server(preferred_port=args.port)
+    _wait_http_health(port, timeout=15.0)
     if args.target and Path(args.target).is_dir():
         state.add_recent(str(Path(args.target).resolve()))
     url = f"http://127.0.0.1:{port}/"
@@ -175,7 +263,7 @@ def main() -> None:
                 width=1420,
                 height=900,
                 min_size=(1020, 660),
-                background_color="#141416",
+                background_color="#000000",
             )
             webview.start()
             server.shutdown()
@@ -187,8 +275,7 @@ def main() -> None:
 
     browser_bin = None if args.browser else _find_app_mode_browser()
     if browser_bin:
-        profile_dir = Path(tempfile.gettempdir()) / "bagbridge_window_profile_v2"
-        profile_dir.mkdir(parents=True, exist_ok=True)
+        profile_dir = _prepare_browser_profile_dir()
         cmd = browser_bin + [
             f"--app={url}",
             "--window-size=1420,900",
@@ -196,16 +283,30 @@ def main() -> None:
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-mode",
+            "--disable-session-crashed-bubble",
+            "--disable-restore-session-state",
+            "--disable-features=msEdgeStartupBoost,HardwareMediaKeyHandling",
+            "--no-service-autorun",
+            "--disable-pinch",
+            "--new-window",
             "--enable-gpu-rasterization",
             "--enable-zero-copy",
             "--ignore-gpu-blocklist",
         ]
+        state.last_client_ping = 0.0
+        state.client_closing = False
+        launch_t = time.monotonic()
         proc = subprocess.Popen(cmd)
         if platform.system() == "Windows":
             ico = UI_DIR / "favicon.ico"
             threading.Thread(target=_apply_windows_taskbar_icon, args=("BagBridge", ico), daemon=True).start()
         try:
-            proc.wait()
+            exit_code = proc.wait()
+            elapsed = time.monotonic() - launch_t
+            # Se Edge/Chrome ha delegato la finestra a un processo già attivo (es. Edge Startup Boost)
+            # ed è uscito in pochi secondi, NON uccidere il server: mantienilo vivo tramite heartbeat!
+            if elapsed < 8.0 or (float(getattr(state, "last_client_ping", 0.0) or 0.0) > 0.0 and not getattr(state, "client_closing", False)):
+                _keep_alive_until_ui_closes(state, fallback_url=url, open_fallback_if_silent=(exit_code != 0))
         except KeyboardInterrupt:
             proc.terminate()
         finally:
@@ -214,10 +315,11 @@ def main() -> None:
 
     webbrowser.open(url)
     try:
-        while True:
-            time.sleep(1)
+        _keep_alive_until_ui_closes(state)
     except KeyboardInterrupt:
         _shutdown()
+    finally:
+        server.shutdown()
 
 
 if __name__ == "__main__":

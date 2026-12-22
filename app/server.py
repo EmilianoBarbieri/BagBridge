@@ -39,8 +39,10 @@ from develop_engine import (
     DEFAULT_RAW_ENGINE,
     PREVIEW_QUEUE,
     copy_develop_sidecar,
+    create_virtual_copy,
     default_develop_settings,
     delete_develop_proxies,
+    delete_virtual_copy,
     develop_masks_dir,
     develop_proxy_path,
     develop_settings_dir,
@@ -52,19 +54,24 @@ from develop_engine import (
     get_raw_engine_info,
     list_developed_filenames_in_folder,
     list_developed_map_in_folder,
+    list_virtual_copies_in_folder,
+    make_virtual_path,
     normalize_preview_size,
     normalize_raw_engine,
     read_develop_settings,
     read_layer_mask_png,
+    read_virtual_copy_metadata,
     rename_develop_sidecar,
     reset_develop_settings,
     resolve_develop_sidecar_path,
     resolve_session_masks_dir,
     save_develop_thumb,
     save_developed_export,
-    set_raw_engine,
     save_layer_mask_png,
+    set_raw_engine,
+    split_virtual_path,
     write_develop_settings,
+    write_virtual_copy_metadata,
 )
 from explorer_extension import (
     get_explorer_extension_status,
@@ -95,7 +102,7 @@ from metadata_engine import (
 from pro_formats import discover_external_editors, open_file_in_external_editor
 from tether_engine import TETHER
 
-APP_VERSION = "2.25.0"
+APP_VERSION = "2.26.0"
 _META_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bb_meta")
 APP_DIR = Path(__file__).resolve().parent
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -136,6 +143,8 @@ class BagBridgeState:
         self.lock = threading.Lock()
         self.prefs: dict[str, Any] = self._load_prefs()
         self.last_rename_batch: list[dict[str, str]] = []
+        self.last_client_ping: float = 0.0
+        self.client_closing: bool = False
 
     def _load_prefs(self) -> dict[str, Any]:
         default = {
@@ -361,8 +370,9 @@ def list_directory_items(folder: Path, show_hidden: bool = False) -> dict[str, A
             raw_entries.append((name, p, is_dir, st))
 
     # Legge PRIMA la sottocartella di sessione (`BagBridge/Settings/`) così spostando la cartella
-    # su qualsiasi altro computer BagBridge riconosce e applica subito tutte le modifiche!
+    # su qualsiasi altro computer BagBridge riconosce e applica subito tutte le modifiche e le copie virtuali!
     dev_map, session_settings_dir = list_developed_map_in_folder(folder)
+    vc_map = list_virtual_copies_in_folder(folder)
 
     def _build_item(rec: tuple[str, Path, bool, os.stat_result]) -> dict[str, Any]:
         name, p, is_dir, st = rec
@@ -390,14 +400,50 @@ def list_directory_items(folder: Path, show_hidden: bool = False) -> dict[str, A
             "devMtime": int(dinfo.get("devMtime", 0) or 0),
             "thumbFresh": bool(dinfo.get("thumbFresh")),
             "needsThumbRender": bool(dinfo.get("needsThumbRender")),
+            "isVirtualCopy": False,
         }
 
     if len(raw_entries) > 24:
-        items = list(_META_POOL.map(_build_item, raw_entries))
+        base_items = list(_META_POOL.map(_build_item, raw_entries))
     else:
-        items = [_build_item(r) for r in raw_entries]
+        base_items = [_build_item(r) for r in raw_entries]
 
-    items.sort(key=lambda x: (0 if x["isDir"] else 1, x["name"].lower()))
+    base_items.sort(key=lambda x: (0 if x["isDir"] else 1, x["name"].lower()))
+
+    # Inserisce ogni Copia Virtuale subito dopo il proprio file Master
+    items: list[dict[str, Any]] = []
+    for it in base_items:
+        items.append(it)
+        if not it["isDir"]:
+            vcs = vc_map.get(it["name"].lower()) or []
+            for vc in vcs:
+                vc_id = vc["vcId"]
+                vc_lbl = vc["vcLabel"]
+                items.append({
+                    "name": f"{it['name']} ({vc_lbl})",
+                    "masterName": it["name"],
+                    "masterPath": it["path"],
+                    "path": make_virtual_path(Path(it["path"]), vc_id),
+                    "isDir": False,
+                    "isVirtualCopy": True,
+                    "vcId": vc_id,
+                    "vcLabel": vc_lbl,
+                    "kind": it["kind"],
+                    "ext": it["ext"],
+                    "size": it["size"],
+                    "mtime": it["mtime"],
+                    "mtimeNs": it["mtimeNs"],
+                    "mtimeIso": it["mtimeIso"],
+                    "rating": vc.get("rating", 0),
+                    "label": vc.get("label", ""),
+                    "tags": vc.get("tags", []),
+                    "notes": vc.get("notes", ""),
+                    "storage": "virtual_copy",
+                    "hasDevelop": bool(vc.get("hasDevelop")),
+                    "devMtime": int(vc.get("devMtime", 0) or 0),
+                    "thumbFresh": bool(vc.get("thumbFresh")),
+                    "needsThumbRender": bool(vc.get("needsThumbRender")),
+                })
 
     parent_str = ""
     raw = str(folder)
@@ -758,6 +804,21 @@ def make_handler(state: BagBridgeState):
             path = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
 
+            if path == "/api/health":
+                self._send_json({"ok": True, "version": APP_VERSION, "pid": os.getpid()})
+                return
+
+            if path == "/api/heartbeat":
+                closing = (qs.get("closing") or ["0"])[0] in ("1", "true")
+                state.last_client_ping = time.monotonic()
+                state.client_closing = closing
+                self._send_json({"ok": True})
+                return
+
+            if path.startswith("/api/") or path in ("/", "/index.html"):
+                state.last_client_ping = time.monotonic()
+                state.client_closing = False
+
             if path == "/api/info":
                 self._send_json({
                     "appName": "BagBridge",
@@ -944,17 +1005,20 @@ def make_handler(state: BagBridgeState):
 
             if path == "/api/metadata/details":
                 raw = _normalize_input_path((qs.get("path") or [""])[0])
-                target = Path(raw) if raw else None
+                target, vc_id = split_virtual_path(raw) if raw else (None, None)
                 if not target or not target.exists():
                     self._send_json({"ok": False, "error": "Elemento non trovato"}, status=404)
                     return
                 st = target.stat()
-                meta = read_item_metadata(target)
+                meta = read_virtual_copy_metadata(target, vc_id) if vc_id else read_item_metadata(target)
                 exif = read_exif_summary(target)
                 self._send_json({
                     "ok": True,
-                    "path": str(target),
-                    "name": target.name,
+                    "path": make_virtual_path(target, vc_id),
+                    "masterPath": str(target),
+                    "isVirtualCopy": bool(vc_id),
+                    "vcId": vc_id or "",
+                    "name": f"{target.name} ({meta.get('vcLabel', f'Copy {vc_id}')})" if vc_id else target.name,
                     "isDir": target.is_dir(),
                     "kind": classify_path(target),
                     "size": 0 if target.is_dir() else st.st_size,
@@ -968,7 +1032,7 @@ def make_handler(state: BagBridgeState):
                 raw = _normalize_input_path((qs.get("path") or [""])[0])
                 max_size = int((qs.get("size") or ["360" if path == "/api/thumb" else "1800"])[0])
                 max_size = max(96, min(2800, max_size))
-                target = Path(raw) if raw else None
+                target, vc_id = split_virtual_path(raw) if raw else (None, None)
                 if not target or not target.exists():
                     self.send_error(HTTPStatus.NOT_FOUND)
                     return
@@ -985,7 +1049,7 @@ def make_handler(state: BagBridgeState):
                     self._stream_media_file(target)
                     return
                 raw_only = (qs.get("raw") or ["0"])[0] in ("1", "true")
-                jpg = None if raw_only else get_develop_edited_thumb_jpeg(target, max_size=max_size)
+                jpg = None if raw_only else get_develop_edited_thumb_jpeg(target, max_size=max_size, vc_id=vc_id)
                 is_edited_thumb = jpg is not None
                 if not jpg:
                     jpg = get_thumbnail_jpeg(target, max_size=max_size, cache_dir=state.cache_dir)
@@ -1046,18 +1110,23 @@ def make_handler(state: BagBridgeState):
 
             if path == "/api/develop/settings":
                 raw = _normalize_input_path((qs.get("path") or [""])[0])
-                target = Path(raw) if raw else None
+                target, vc_id = split_virtual_path(raw) if raw else (None, None)
                 if not target or not target.is_file():
                     self._send_json({"ok": False, "error": "Immagine non trovata"}, status=404)
                     return
-                settings, has_dev = read_develop_settings(target)
+                settings, has_dev = read_develop_settings(target, vc_id=vc_id)
                 exif = read_exif_summary(target)
                 lens_match = match_lens_from_exif(exif)
                 cam_match = read_camera_picture_style(target, exif)
+                vc_meta = read_virtual_copy_metadata(target, vc_id) if vc_id else None
                 self._send_json({
                     "ok": True,
-                    "path": str(target),
-                    "name": target.name,
+                    "path": make_virtual_path(target, vc_id),
+                    "masterPath": str(target),
+                    "isVirtualCopy": bool(vc_id),
+                    "vcId": vc_id or "",
+                    "vcLabel": (vc_meta or {}).get("vcLabel", ""),
+                    "name": f"{target.name} ({vc_meta['vcLabel']})" if vc_meta else target.name,
                     "kind": classify_path(target),
                     "settings": settings,
                     "hasDevelop": has_dev,
@@ -1073,7 +1142,7 @@ def make_handler(state: BagBridgeState):
                 req_size = int((qs.get("size") or ["0"])[0])
                 if req_size > 0:
                     req_size = max(512, min(16384, req_size))
-                target = Path(raw) if raw else None
+                target, _vc_id = split_virtual_path(raw) if raw else (None, None)
                 if not target or not target.is_file():
                     self.send_error(HTTPStatus.NOT_FOUND)
                     return
@@ -1089,7 +1158,7 @@ def make_handler(state: BagBridgeState):
             if path == "/api/develop/mask":
                 raw = _normalize_input_path((qs.get("path") or [""])[0])
                 mfile = (qs.get("file") or [""])[0]
-                target = Path(raw) if raw else None
+                target, _vc_id = split_virtual_path(raw) if raw else (None, None)
                 if not target:
                     self.send_error(HTTPStatus.NOT_FOUND)
                     return
@@ -1102,7 +1171,7 @@ def make_handler(state: BagBridgeState):
 
             if path == "/api/media":
                 raw = _normalize_input_path((qs.get("path") or [""])[0])
-                target = Path(raw) if raw else None
+                target, _vc_id = split_virtual_path(raw) if raw else (None, None)
                 if not target or not target.is_file():
                     self.send_error(HTTPStatus.NOT_FOUND)
                     return
@@ -1134,6 +1203,17 @@ def make_handler(state: BagBridgeState):
         def do_POST(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
             path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+
+            if path == "/api/heartbeat":
+                closing = (qs.get("closing") or ["0"])[0] in ("1", "true")
+                state.last_client_ping = time.monotonic()
+                state.client_closing = closing
+                self._send_json({"ok": True})
+                return
+
+            state.last_client_ping = time.monotonic()
+            state.client_closing = False
             try:
                 body = self._read_json()
             except Exception as exc:
@@ -1152,11 +1232,12 @@ def make_handler(state: BagBridgeState):
                     errors: list[str] = []
 
                     for p_str in paths_raw:
-                        target = Path(_normalize_input_path(p_str))
+                        norm_p = _normalize_input_path(p_str)
+                        target, vc_id = split_virtual_path(norm_p)
                         if not target.exists():
                             errors.append(f"Non trovato: {p_str}")
                             continue
-                        cur = read_item_metadata(target)
+                        cur = read_virtual_copy_metadata(target, vc_id) if vc_id else read_item_metadata(target)
                         upd: dict[str, Any] = {}
                         if "rating" in body:
                             upd["rating"] = int(body["rating"])
@@ -1181,8 +1262,12 @@ def make_handler(state: BagBridgeState):
                                 tags_list = [x for x in tags_list if x.lower() not in rem]
                                 upd["tags"] = tags_list
                         try:
-                            saved = write_item_metadata(target, upd, embed_supported=embed, sync_os_labels=sync_os)
-                            updated_map[str(target)] = saved
+                            if vc_id:
+                                saved = write_virtual_copy_metadata(target, vc_id, upd)
+                                updated_map[make_virtual_path(target, vc_id)] = saved
+                            else:
+                                saved = write_item_metadata(target, upd, embed_supported=embed, sync_os_labels=sync_os)
+                                updated_map[str(target)] = saved
                         except Exception as exc:
                             errors.append(f"{target.name}: {exc}")
 
@@ -1242,7 +1327,7 @@ def make_handler(state: BagBridgeState):
                     return
 
                 if path == "/api/open-default":
-                    target = Path(_normalize_input_path(body.get("path") or ""))
+                    target, _vc = split_virtual_path(_normalize_input_path(body.get("path") or ""))
                     self._send_json({"ok": target.exists() and open_in_default_app(target)})
                     return
 
@@ -1291,15 +1376,70 @@ def make_handler(state: BagBridgeState):
                     return
 
                 if path == "/api/editors/open":
-                    target = Path(_normalize_input_path(body.get("path") or ""))
+                    target, _vc = split_virtual_path(_normalize_input_path(body.get("path") or ""))
                     ed_path = str(body.get("editorPath") or "").strip()
                     ok_open, err_msg = open_file_in_external_editor(target, ed_path)
                     self._send_json({"ok": ok_open, "error": err_msg}, status=200 if ok_open else 400)
                     return
 
                 if path == "/api/reveal":
-                    target = Path(_normalize_input_path(body.get("path") or ""))
+                    target, _vc = split_virtual_path(_normalize_input_path(body.get("path") or ""))
                     self._send_json({"ok": target.exists() and reveal_in_file_manager(target)})
+                    return
+
+                if path == "/api/virtual-copy/create":
+                    raw_list = body.get("paths")
+                    if isinstance(raw_list, str):
+                        raw_list = [raw_list]
+                    if not isinstance(raw_list, list) or not raw_list:
+                        single = _normalize_input_path(body.get("path") or "")
+                        raw_list = [single] if single else []
+                    clone_edits = bool(body.get("cloneEdits", True))
+                    custom_label = str(body.get("label") or "").strip()
+                    created = []
+                    errors = []
+                    for p_str in raw_list:
+                        norm_p = _normalize_input_path(str(p_str))
+                        real_p, src_vc = split_virtual_path(norm_p)
+                        if not real_p.is_file():
+                            errors.append(f"File non trovato: {p_str}")
+                            continue
+                        init_meta = read_virtual_copy_metadata(real_p, src_vc) if src_vc else read_item_metadata(real_p)
+                        res = create_virtual_copy(norm_p, clone_edits=clone_edits, label=custom_label, initial_meta=init_meta)
+                        if res.get("ok"):
+                            created.append(res)
+                        else:
+                            errors.append(res.get("error") or str(p_str))
+                    self._send_json({"ok": len(created) > 0, "created": created, "errors": errors})
+                    return
+
+                if path == "/api/virtual-copy/delete":
+                    raw_list = body.get("paths")
+                    if isinstance(raw_list, str):
+                        raw_list = [raw_list]
+                    if not isinstance(raw_list, list) or not raw_list:
+                        single = _normalize_input_path(body.get("path") or "")
+                        raw_list = [single] if single else []
+                    deleted = []
+                    errors = []
+                    for p_str in raw_list:
+                        res = delete_virtual_copy(_normalize_input_path(str(p_str)))
+                        if res.get("ok"):
+                            deleted.append(res["deleted"])
+                        else:
+                            errors.append(res.get("error") or str(p_str))
+                    self._send_json({"ok": len(deleted) > 0, "deleted": deleted, "errors": errors})
+                    return
+
+                if path == "/api/virtual-copy/rename":
+                    norm_p = _normalize_input_path(body.get("path") or "")
+                    real_p, vc_id = split_virtual_path(norm_p)
+                    new_lbl = str(body.get("label") or "").strip()
+                    if not vc_id or not real_p.is_file() or not new_lbl:
+                        self._send_json({"ok": False, "error": "Parametri copia virtuale non validi"}, status=400)
+                        return
+                    saved = write_virtual_copy_metadata(real_p, vc_id, {"vcLabel": new_lbl})
+                    self._send_json({"ok": True, "path": norm_p, "vcLabel": saved.get("vcLabel", new_lbl)})
                     return
 
                 if path == "/api/rename":
@@ -1326,16 +1466,16 @@ def make_handler(state: BagBridgeState):
                     return
 
                 if path == "/api/develop/save":
-                    target = Path(_normalize_input_path(body.get("path") or ""))
+                    target, vc_id = split_virtual_path(_normalize_input_path(body.get("path") or ""))
                     if not target.is_file():
                         self._send_json({"ok": False, "error": "File non trovato"}, status=404)
                         return
-                    res = write_develop_settings(target, body.get("settings") or {})
+                    res = write_develop_settings(target, body.get("settings") or {}, vc_id=vc_id)
                     self._send_json(res)
                     return
 
                 if path == "/api/develop/thumb":
-                    target = Path(_normalize_input_path(body.get("path") or ""))
+                    target, vc_id = split_virtual_path(_normalize_input_path(body.get("path") or ""))
                     if not target.is_file():
                         self._send_json({"ok": False, "error": "File non trovato"}, status=404)
                         return
@@ -1347,7 +1487,7 @@ def make_handler(state: BagBridgeState):
                     except Exception:
                         self._send_json({"ok": False, "error": "JPEG base64 non valido"}, status=400)
                         return
-                    self._send_json(save_develop_thumb(target, raw_jpg))
+                    self._send_json(save_develop_thumb(target, raw_jpg, vc_id=vc_id))
                     return
 
                 if path == "/api/develop/reset":
@@ -1355,26 +1495,26 @@ def make_handler(state: BagBridgeState):
                     if isinstance(raw_list, list) and raw_list:
                         reset_ok = []
                         for p_str in raw_list:
-                            t = Path(_normalize_input_path(str(p_str)))
+                            t, vid = split_virtual_path(_normalize_input_path(str(p_str)))
                             if t.is_file():
-                                reset_develop_settings(t)
-                                reset_ok.append(str(t))
+                                reset_develop_settings(t, vc_id=vid)
+                                reset_ok.append(make_virtual_path(t, vid))
                         self._send_json({"ok": True, "reset": reset_ok, "hasDevelop": False})
                         return
-                    target = Path(_normalize_input_path(body.get("path") or ""))
+                    target, vc_id = split_virtual_path(_normalize_input_path(body.get("path") or ""))
                     if not target.is_file():
                         self._send_json({"ok": False, "error": "File non trovato"}, status=404)
                         return
-                    self._send_json(reset_develop_settings(target))
+                    self._send_json(reset_develop_settings(target, vc_id=vc_id))
                     return
 
                 if path == "/api/develop/copy-sidecar":
-                    target = Path(_normalize_input_path(body.get("targetPath") or ""))
+                    target, t_vc = split_virtual_path(_normalize_input_path(body.get("targetPath") or ""))
                     if not target.is_file():
                         self._send_json({"ok": False, "error": "File destinazione non trovato"}, status=404)
                         return
                     src_raw = _normalize_input_path(body.get("sourcePath") or "")
-                    source = Path(src_raw) if src_raw else None
+                    source, s_vc = split_virtual_path(src_raw) if src_raw else (None, None)
                     override = body.get("overrideSettings") if isinstance(body.get("overrideSettings"), dict) else None
                     res = copy_develop_sidecar(
                         target_path=target,
@@ -1382,6 +1522,8 @@ def make_handler(state: BagBridgeState):
                         include_crop=bool(body.get("includeCrop", False)),
                         include_layers=bool(body.get("includeLayers", True)),
                         override_settings=override,
+                        target_vc_id=t_vc,
+                        source_vc_id=s_vc,
                     )
                     self._send_json(res)
                     return
@@ -1392,20 +1534,20 @@ def make_handler(state: BagBridgeState):
                     applied = []
                     errors = []
                     for p_str in paths_raw:
-                        target = Path(_normalize_input_path(p_str))
+                        target, vid = split_virtual_path(_normalize_input_path(p_str))
                         if not target.is_file():
                             errors.append(f"Non trovato: {p_str}")
                             continue
                         try:
-                            res = write_develop_settings(target, settings)
-                            applied.append({"path": str(target), "hasDevelop": res.get("hasDevelop", True)})
+                            res = write_develop_settings(target, settings, vc_id=vid)
+                            applied.append({"path": make_virtual_path(target, vid), "hasDevelop": res.get("hasDevelop", True)})
                         except Exception as exc:
                             errors.append(f"{target.name}: {exc}")
                     self._send_json({"ok": len(errors) == 0, "applied": applied, "errors": errors})
                     return
 
                 if path == "/api/develop/mask/save":
-                    target = Path(_normalize_input_path(body.get("path") or ""))
+                    target, vc_id = split_virtual_path(_normalize_input_path(body.get("path") or ""))
                     if not target.is_file():
                         self._send_json({"ok": False, "error": "File non trovato"}, status=404)
                         return
@@ -1413,6 +1555,7 @@ def make_handler(state: BagBridgeState):
                         target,
                         str(body.get("layerId") or "layer"),
                         str(body.get("maskDataUrl") or ""),
+                        vc_id=vc_id,
                     )
                     self._send_json(res, status=200 if res.get("ok") else 400)
                     return
@@ -1429,7 +1572,7 @@ def make_handler(state: BagBridgeState):
                     return
 
                 if path == "/api/ai/mask":
-                    target = Path(_normalize_input_path(body.get("path") or ""))
+                    target, _vc = split_virtual_path(_normalize_input_path(body.get("path") or ""))
                     mode = str(body.get("mode") or "subject")
                     engine = str(body.get("engine") or "birefnet")
                     nx = float(body.get("x") if body.get("x") is not None else 0.5)
@@ -1440,7 +1583,7 @@ def make_handler(state: BagBridgeState):
                     return
 
                 if path == "/api/develop/export":
-                    target = Path(_normalize_input_path(body.get("path") or ""))
+                    target, vc_id = split_virtual_path(_normalize_input_path(body.get("path") or ""))
                     if not target.is_file():
                         self._send_json({"ok": False, "error": "File sorgente non trovato"}, status=404)
                         return
@@ -1459,6 +1602,7 @@ def make_handler(state: BagBridgeState):
                         counter=int(body.get("counter") or 1),
                         bit_depth=int(body.get("bitDepth") or 8),
                         same_folder=bool(body.get("sameFolder", False)),
+                        vc_id=vc_id,
                     )
                     open_ed = str(body.get("openWithEditor") or "").strip()
                     if res.get("ok") and open_ed:
@@ -1749,9 +1893,11 @@ def make_handler(state: BagBridgeState):
                     raw_paths = body.get("paths") or []
                     folder_raw = _normalize_input_path(body.get("folder") or "")
                     targets: list[Path] = []
+                    seen_t: set[str] = set()
                     for rp in raw_paths:
-                        p = Path(_normalize_input_path(str(rp)))
-                        if p.is_file():
+                        p, _vid = split_virtual_path(_normalize_input_path(str(rp)))
+                        if p.is_file() and str(p) not in seen_t:
+                            seen_t.add(str(p))
                             targets.append(p)
                     if not targets and folder_raw and Path(folder_raw).is_dir():
                         try:
@@ -1769,7 +1915,7 @@ def make_handler(state: BagBridgeState):
 
                 if path == "/api/previews/delete":
                     raw_paths = body.get("paths") or []
-                    targets = [Path(_normalize_input_path(str(rp))) for rp in raw_paths if rp]
+                    targets = [split_virtual_path(_normalize_input_path(str(rp)))[0] for rp in raw_paths if rp]
                     self._send_json(delete_develop_proxies(targets))
                     return
 
@@ -1898,7 +2044,10 @@ def make_handler(state: BagBridgeState):
                                 pass
 
                     for rp in raw_paths:
-                        src = Path(_normalize_input_path(str(rp)))
+                        src, vid = split_virtual_path(_normalize_input_path(str(rp)))
+                        if vid:
+                            skipped.append(f"{src.name} (Copy {vid})")
+                            continue
                         if not src.exists():
                             errors.append(f"{src.name}: non trovato")
                             continue
@@ -1958,10 +2107,16 @@ def make_handler(state: BagBridgeState):
     return BagBridgeHandler
 
 
+class BagBridgeHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def find_free_port(preferred: int = 8788) -> int:
     for port in (preferred, 0):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 s.bind(("127.0.0.1", port))
                 return s.getsockname()[1]
             except OSError:
@@ -1972,6 +2127,30 @@ def find_free_port(preferred: int = 8788) -> int:
 def start_server(preferred_port: int = 8788) -> tuple[ThreadingHTTPServer, BagBridgeState, int]:
     state = BagBridgeState()
     port = find_free_port(preferred_port)
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(state))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        server = BagBridgeHTTPServer(("127.0.0.1", port), make_handler(state))
+    except OSError:
+        port = find_free_port(0)
+        server = BagBridgeHTTPServer(("127.0.0.1", port), make_handler(state))
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.15}, daemon=True).start()
+    # Verifica sincrona che il socket accetti davvero HTTP prima di restituire la URL
+    import http.client
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        conn = None
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.0)
+            conn.request("GET", "/api/health")
+            resp = conn.getresponse()
+            resp.read()
+            if resp.status == 200:
+                break
+        except Exception:
+            time.sleep(0.04)
+        finally:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
     return server, state, port
