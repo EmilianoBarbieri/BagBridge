@@ -1,0 +1,6 @@
+# BagBridge 3 — librerie Python per eseguire dal sorgente (Python 3.12, macOS).
+# I pacchetti della release includono già Python e queste librerie: vedi scripts/build_release.py.
+numpy==2.5.5
+pillow==13.0.0
+rawpy==0.28.0
+onnxruntime==1.32.0

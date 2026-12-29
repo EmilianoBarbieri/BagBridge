@@ -1,0 +1,110 @@
+/* BagBridge 3 — develop tools (Qwen; hidden/width rules fixed in review) */
+.dev-hint {
+  color: var(--text-3);
+  font-size: var(--fs-s);
+  padding: 4px 0;
+  text-align: center;
+}
+
+.dev-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dev-body [hidden] {
+  display: none;
+}
+
+.dev-row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.dev-row > .input,
+.dev-row > .btn,
+.dev-row > progress,
+.dev-row > input[type="number"] {
+  width: 100%;
+}
+
+.dev-label {
+  color: var(--text-2);
+  font-size: var(--fs-s);
+}
+
+.dev-note {
+  font-size: var(--fs-xs);
+}
+
+.dev-histo {
+  width: 100%;
+  height: 84px;
+  display: block;
+  background: var(--bg-input);
+  border-radius: var(--radius-s);
+}
+
+.dev-histo-info {
+  font-size: var(--fs-xs);
+  margin-top: 3px;
+}
+
+.dev-folder {
+  font-size: var(--fs-s);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dev-buttons {
+  grid-template-columns: 1fr 1fr;
+}
+
+.dev-progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+.dev-export-btn {
+  width: 100%;
+  margin-top: 4px;
+}
+
+/* review: the panel itself must hide (".dev-body [hidden]" only matched children); every control fills its cell */
+.dev-body[hidden], .dev-hint[hidden] { display: none; }
+.dev-row > * { min-width: 0; width: 100%; box-sizing: border-box; }
+.dev-row > .dev-label { width: auto; }
+
+/* scopes (phase 9) */
+.dev-scope-seg { margin-bottom: 4px; }
+.dev-scope-seg .bb-seg-item { font-size: var(--fs-xs); }
+.dev-histo.wave { height: 120px; }
+.dev-histo.vector { height: auto; aspect-ratio: 1; max-height: 220px; width: auto; max-width: 100%; margin: 0 auto; cursor: zoom-in; }
+.dev-film-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.dev-film-target { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-film-target.on-layer { color: var(--accent); }
+
+/* WB picker and Normalize (phase 9) */
+.dev-wb-pick.active { background: var(--accent); color: var(--accent-text, #fff); }
+.dev-wb-pick svg { width: 14px; height: 14px; vertical-align: -2px; }
+.norm-swatches { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+.norm-box { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: var(--radius-s); background: var(--bg-input); font-size: var(--fs-xs); }
+.norm-lab { font-weight: 600; color: var(--text); }
+.norm-rgb { font-size: 10px; }
+.norm-color-inp { width: 26px; height: 26px; padding: 0; border: none; background: none; cursor: pointer; flex: none; }
+.norm-dot { width: 22px; height: 22px; border-radius: 50%; background: #55555b; flex: none; border: 1px solid rgba(255,255,255,.15); }
+.skin-head { justify-content: space-between; }
+.skin-ref { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); }
+
+/* split before / after (phase 9) */
+.split-layer { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.split-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: rgba(255,255,255,.85); box-shadow: 0 0 0 1px rgba(0,0,0,.35); pointer-events: auto; cursor: ew-resize; touch-action: none; }
+.split-line::before { content: ""; position: absolute; top: 0; bottom: 0; left: -8px; right: -8px; }
+.split-handle { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 28px; height: 28px; border-radius: 50%; background: rgba(20,20,24,.85); border: 1.5px solid #fff; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+.split-label { position: absolute; top: 10px; padding: 2px 8px; border-radius: 4px; background: rgba(20,20,24,.75); color: #fff; font-size: var(--fs-xs); white-space: nowrap; }
+.split-label.before { right: 10px; }
+.split-label.after { left: 10px; }

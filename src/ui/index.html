@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="it" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>BagBridge</title>
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/layout.css">
+  <link rel="stylesheet" href="/css/library.css">
+  <link rel="stylesheet" href="/css/develop.css">
+  <link rel="stylesheet" href="/css/develop-color.css">
+  <link rel="stylesheet" href="/css/develop-detail.css">
+  <link rel="stylesheet" href="/css/develop-layers.css">
+  <link rel="stylesheet" href="/css/capture.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <div id="app" class="app" data-space="develop" data-browser="left" data-left-dock="0" data-right-dock="1" data-tools-hidden="0">
+    <header id="toolbar">
+      <div id="tb-left"></div>
+      <div id="tb-center"></div>
+      <div id="tb-right"></div>
+    </header>
+    <aside id="dock-left" class="dock dock-left"></aside>
+    <div id="split-left" class="splitter v"></div>
+    <main id="center">
+      <section id="browser-wrap">
+        <div id="browser-toolbar"></div>
+        <div id="browser"></div>
+      </section>
+      <div id="split-browser" class="splitter v"></div>
+      <section id="viewer-wrap">
+        <div id="viewer-toolbar"></div>
+        <div id="viewer" data-viewer-bg="grey">
+          <div class="empty-state">
+            <span class="empty-icon"></span>
+            <span data-i18n="viewer.empty.title"></span>
+            <span data-i18n="viewer.empty.hint"></span>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="split-right" class="splitter v"></div>
+    <aside id="dock-right" class="dock dock-right"></aside>
+  </div>
+  <div id="floats"></div>
+  <div id="overlays"></div>
+</body>
+</html>

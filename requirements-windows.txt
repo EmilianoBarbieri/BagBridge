@@ -1,0 +1,8 @@
+# BagBridge 3 — librerie Python per eseguire dal sorgente su Windows 10/11 (Python 3.12, 64 bit).
+numpy==2.5.5
+pillow==13.0.0
+rawpy==0.28.0
+# ONNX Runtime per CPU (la versione DirectML non si usa: DirectML.dll non è open source)
+onnxruntime==1.32.0
+# accesso a Windows Portable Devices (WPD) per il tethering
+comtypes==1.5.1
