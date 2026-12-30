@@ -16,6 +16,7 @@ Controllato il 2026-12-23 (fase 8).
 | python-build-standalone | 20261215 | distribuzione di CPython autonoma e spostabile | MPL 2.0 (script di build); le librerie incluse hanno le loro licenze (OpenSSL Apache 2.0, SQLite pubblico dominio, zlib, libffi MIT, mpdecimal BSD, expat MIT, bzip2, xz) | Astral / Gregory Szorc |
 | NumPy | 2.5.5 | calcolo sulle immagini | BSD 3-Clause | su Windows e Mac Intel include OpenBLAS (BSD 3-Clause) e il runtime gfortran (GPL 3 con GCC Runtime Library Exception) |
 | Pillow | 13.0.0 | lettura e scrittura immagini | MIT-CMU (HPND) | include libjpeg-turbo, libpng, libtiff, libwebp, openjpeg, LittleCMS, FreeType, HarfBuzz, zlib, con le rispettive licenze open in `pillow-*.dist-info/licenses` |
+| WebView2 SDK (`Microsoft.Web.WebView2.*.dll`, `WebView2Loader.dll`) | 1.0.4443.33 | finestra dell'app su Windows | BSD 3-Clause | Microsoft; `LICENSE_WebView2.txt`. Il motore (WebView2 Runtime) fa parte di Windows e non è incluso nei pacchetti |
 | rawpy | 0.28.0 (Mac Intel: 0.25.1) | lettura RAW | MIT | |
 | LibRaw (dentro rawpy) | 0.22 (Mac Intel: 0.21) | decodifica dei file RAW | LGPL 2.1 oppure CDDL 1.0 (a scelta) | `rawpy-*.dist-info/licenses/LICENSE.LibRaw`; libreria non modificata |
 | ONNX Runtime (`onnxruntime`) | 1.32.0 (Mac Intel: 1.19.2) | esecuzione dei modelli AI su CPU | MIT | Microsoft. Su Windows si usa la versione CPU: quella DirectML includerebbe `DirectML.dll`, che non è open source |

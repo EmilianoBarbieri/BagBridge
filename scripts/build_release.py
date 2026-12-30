@@ -364,7 +364,11 @@ def export(built: dict[str, Path], copy: bool, folders: bool = False):
         repo_source(exp / "repo_source")
         if (ROOT / "_dev" / "release" / f"RELEASE_v{VERSION}.md").is_file():
             shutil.copy2(ROOT / "_dev" / "release" / f"RELEASE_v{VERSION}.md", exp / f"RELEASE_v{VERSION}.md")
-    pkgs = sorted(p for p in exp.iterdir() if p.suffix in (".dmg", ".zip") and VERSION in p.name)
+    # the Windows installer (.exe, made on the PC by build_windows.ps1) replaces the zip on the release; the zip stays only
+    # as its input, so it is listed only when there is no installer
+    pkgs = sorted(p for p in exp.iterdir() if p.suffix in (".dmg", ".zip", ".exe") and VERSION in p.name)
+    if any(p.suffix == ".exe" for p in pkgs):
+        pkgs = [p for p in pkgs if p.suffix != ".zip"]
     (exp / "SHA256SUMS.txt").write_text("".join(f"{sha256(p)}  {p.name}\n" for p in pkgs))
     for p in pkgs:
         print(f"{p.name}: {p.stat().st_size / 1e6:.0f} MB")

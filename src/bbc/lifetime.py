@@ -1,12 +1,34 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 import time
 from typing import Callable
 
 logger = logging.getLogger("bbc.lifetime")
+
+def _take_stdin() -> int:
+    """File descriptor to wait on for the shell's EOF.
+
+    Windows: while a thread waits on the stdin pipe, every C runtime that starts up (numpy, OpenBLAS, OpenCV...)
+    blocks asking for the type of that same handle, so the first "import numpy" never returned. The pipe is kept on a
+    private descriptor and the process gets NUL as its standard input.
+    """
+    fd = os.dup(sys.stdin.fileno())
+    if sys.platform == "win32":
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+        nul = os.open(os.devnull, os.O_RDONLY)
+        os.dup2(nul, 0)
+        os.close(nul)
+        k32 = ctypes.WinDLL("kernel32")
+        k32.SetStdHandle.argtypes = [wintypes.DWORD, wintypes.HANDLE]
+        k32.SetStdHandle(0xFFFFFFF6, msvcrt.get_osfhandle(0))      # STD_INPUT_HANDLE
+    return fd
+
 
 class Lifetime:
     def __init__(self, mode: str, on_exit: Callable[[], None]) -> None:
@@ -26,6 +48,7 @@ class Lifetime:
             if sys.stdin is None or sys.stdin.buffer is None:
                 self._mode = "browser"
             else:
+                self._stdin = _take_stdin()
                 self._thread = threading.Thread(target=self._shell_loop, daemon=True)
                 self._thread.start()
         elif self._mode == "browser":
@@ -60,7 +83,7 @@ class Lifetime:
     def _shell_loop(self) -> None:
         try:
             while True:
-                chunk = sys.stdin.buffer.read(1024)
+                chunk = os.read(self._stdin, 1024)
                 if not chunk:
                     self._try_exit("stdin EOF")
                     return

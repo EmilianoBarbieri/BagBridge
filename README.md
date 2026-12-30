@@ -15,7 +15,7 @@ I pacchetti pronti (Python e modelli AI inclusi, nessuna installazione aggiuntiv
 |---|---|
 | `BagBridge_Mac_ARM_v3.0.0.dmg` | Mac Apple Silicon, macOS 14+ |
 | `BagBridge_Mac_INTEL_v3.0.0.dmg` | Mac Intel, macOS 11+ (anche Mac Pro 2013) |
-| `BagBridge_Windows_x64_v3.0.0.zip` | Windows 10/11, 64 bit |
+| `BagBridge_Setup_x64_v3.0.0.exe` | Windows 10/11, 64 bit (installer) |
 
 Istruzioni per l'uso, il primo avvio e il tethering: [LEGGIMI.md](LEGGIMI.md).
 

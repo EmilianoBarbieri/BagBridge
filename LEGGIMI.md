@@ -44,10 +44,10 @@ Se macOS continua a bloccarla, apri Terminale ed esegui una volta: `xattr -cr /A
 
 ## Installazione su Windows
 
-Estrai `BagBridge_Windows_x64_v3.0.0.zip` in una cartella a tua scelta (es. Documenti; evita di estrarre all'interno dell'anteprima dello zip).
-Apri la cartella `BagBridge` e fai doppio clic su `BagBridge.bat`.
+Fai doppio clic su `BagBridge_Setup_x64_v3.0.0.exe` e segui l'installazione; poi avvia **BagBridge** dal menu Start.
 Windows SmartScreen potrebbe mostrare un avviso: clicca "Ulteriori informazioni" → "Esegui comunque".
-L'app si apre in una finestra dedicata di Edge/Chrome. Se non si apre nulla, avvia `BagBridge_con_console.bat`: la finestra nera mostra l'errore da segnalare.
+L'app ha una finestra propria (usa Microsoft WebView2, già presente in Windows 11 e in Windows 10 aggiornato; se manca si apre in una finestra di Edge/Chrome). Se non si apre nulla, avvia `BagBridge_con_console.bat` nella cartella di installazione: la finestra nera mostra l'errore da segnalare.
+Per disinstallarla: Impostazioni › App.
 
 ## Tethering
 
